@@ -6,24 +6,23 @@ APP_NAME="Coco"
 BUNDLE_ID="com.paologiua.coco"
 VERSION="1.0"
 BUILD="1"
-SDK15="/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk"
+SDK_PATH="$(xcrun --show-sdk-path --sdk macosx)"
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$ROOT/dist/$APP_NAME.app"
 
-# 0. Pin the macOS 15 SDK so macOS 26 symbols are not even in scope. A CLT update
-#    could remove it — fail loudly rather than silently building against 26.
-[ -d "$SDK15" ] || { echo "FATAL: macOS 15 SDK missing at $SDK15"; exit 1; }
-export SDKROOT="$SDK15"
+# 0. Use the installed macOS 26+ SDK.
+[ -d "$SDK_PATH" ] || { echo "FATAL: macOS SDK missing at $SDK_PATH"; exit 1; }
+export SDKROOT="$SDK_PATH"
 
 # 1. Build.
 swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/$APP_NAME"
 
 # 2. Prove the deployment target landed.
-vtool -show-build-version "$BIN" | grep -q "minos 14.0" \
-  || { echo "FATAL: binary is not minos 14.0"; vtool -show-build-version "$BIN"; exit 1; }
+vtool -show-build-version "$BIN" | grep -q "minos 26.0" \
+  || { echo "FATAL: binary is not minos 26.0"; vtool -show-build-version "$BIN"; exit 1; }
 
 # 3. Guard against Bundle.module creeping back in. A resource bundle in the bin path
 #    means someone added `resources:` to Package.swift, which builds fine here and
@@ -77,7 +76,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   $ICON_KEY
   <key>LSUIElement</key><true/>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

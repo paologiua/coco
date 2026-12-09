@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 // Resources are deliberately NOT declared here. SwiftPM's `resources:` generates a
@@ -8,7 +8,7 @@ import PackageDescription
 // Bundle.main. See .scratch/coco-v1/issues/02-shipping-adhoc-app.md.
 let package = Package(
     name: "Coco",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     targets: [
         .executableTarget(name: "Coco", path: "Sources/Coco"),
         .testTarget(name: "CocoTests", dependencies: ["Coco"], path: "Tests/CocoTests"),
