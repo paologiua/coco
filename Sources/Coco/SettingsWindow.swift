@@ -12,19 +12,29 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let monthPopup = NSPopUpButton()
     private let dayPopup = NSPopUpButton()
     private let loginCheck = NSButton(checkboxWithTitle: "Start Coco when I log in", target: nil, action: nil)
+    private let updateModePopup = NSPopUpButton()
+    private let checkUpdatesButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
+    private let versionLabel = NSTextField(labelWithString: "")
+    private let updateStatusLabel = NSTextField(labelWithString: "")
     private let resetCheck = NSButton(checkboxWithTitle: "Start over next time Coco opens",
                                       target: nil, action: nil)
 
     /// Called with the new state so the app can persist it and react.
     var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
-                    _ scale: Int, _ resetOnNextLaunch: Bool) -> Void)?
+                    _ scale: Int, _ resetOnNextLaunch: Bool,
+                    _ updateMode: UpdateMode) -> Void)?
+    /// Called when the user clicks "Check for Updates…".
+    var onCheckForUpdates: (() -> Void)?
 
-    func show(month: Int?, day: Int?, launchAtLogin: Bool, scale: Int, resetOnNextLaunch: Bool) {
+    func show(month: Int?, day: Int?, launchAtLogin: Bool, scale: Int,
+              resetOnNextLaunch: Bool, updateMode: UpdateMode, version: String) {
         if window == nil { build() }
         monthPopup.selectItem(at: month ?? 0)      // index 0 is "Not set"
         rebuildDays()
         if let day { dayPopup.selectItem(at: day - 1) }
         loginCheck.state = launchAtLogin ? .on : .off
+        updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
+        versionLabel.stringValue = "Version \(version)"
         resetCheck.state = resetOnNextLaunch ? .on : .off
 
         // The app is .accessory, so it has to ask for activation explicitly — otherwise
@@ -32,6 +42,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window?.center()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func setUpdateStatus(_ text: String, checking: Bool) {
+        updateStatusLabel.stringValue = text
+        updateStatusLabel.isHidden = text.isEmpty
+        checkUpdatesButton.isEnabled = !checking
     }
 
     private func build() {
@@ -57,6 +73,32 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         loginCheck.target = self
         loginCheck.action = #selector(changed)
+
+        updateModePopup.addItems(withTitles: [
+            "Automatic",
+            "Ask before updating",
+            "Manual only",
+        ])
+        updateModePopup.target = self
+        updateModePopup.action = #selector(changed)
+        let updatesRow = NSStackView(views: [label("Updates"), updateModePopup])
+        updatesRow.spacing = 8
+
+        checkUpdatesButton.bezelStyle = .rounded
+        checkUpdatesButton.target = self
+        checkUpdatesButton.action = #selector(checkUpdatesClicked)
+        versionLabel.font = .systemFont(ofSize: 11)
+        versionLabel.textColor = .secondaryLabelColor
+        let checkRow = NSStackView(views: [label(""), checkUpdatesButton, versionLabel])
+        checkRow.spacing = 8
+        checkRow.alignment = .centerY
+
+        updateStatusLabel.font = .systemFont(ofSize: 11)
+        updateStatusLabel.textColor = .secondaryLabelColor
+        updateStatusLabel.lineBreakMode = .byWordWrapping
+        updateStatusLabel.maximumNumberOfLines = 2
+        updateStatusLabel.isHidden = true
+
         resetCheck.target = self
         resetCheck.action = #selector(changed)
         // Takes effect on the NEXT launch rather than now, on purpose: it is meant to
@@ -67,15 +109,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         resetNote.font = .systemFont(ofSize: 11)
         resetNote.textColor = .secondaryLabelColor
 
+        let updateRule = NSBox()
+        updateRule.boxType = .separator
+        let resetRule = NSBox()
+        resetRule.boxType = .separator
+
         content.addArrangedSubview(birthdayRow)
         content.addArrangedSubview(loginCheck)
-        let rule = NSBox()
-        rule.boxType = .separator
-        content.addArrangedSubview(rule)
+        content.addArrangedSubview(updateRule)
+        content.addArrangedSubview(updatesRow)
+        content.addArrangedSubview(checkRow)
+        content.addArrangedSubview(updateStatusLabel)
+        content.addArrangedSubview(resetRule)
         content.addArrangedSubview(resetCheck)
         content.addArrangedSubview(resetNote)
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 180),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 270),
                               styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         window.title = "Coco"
@@ -119,17 +168,24 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         changed()
     }
 
+    @objc private func checkUpdatesClicked() {
+        onCheckForUpdates?()
+    }
+
     @objc private func changed() {
         applyLaunchAtLogin(loginCheck.state == .on)
         let month = monthPopup.indexOfSelectedItem
         let isSet = month > 0 && dayPopup.indexOfSelectedItem >= 0
+        let modeIndex = max(0, min(updateModePopup.indexOfSelectedItem, UpdateMode.allCases.count - 1))
+        let mode = UpdateMode.allCases[modeIndex]
         onChange?(isSet ? month : nil,
                   isSet ? dayPopup.indexOfSelectedItem + 1 : nil,
                   loginCheck.state == .on,
                   // One size now: she is stored at the size she is shown at, so there
                   // is nothing to multiply and nothing to choose between.
                   1,
-                  resetCheck.state == .on)
+                  resetCheck.state == .on,
+                  mode)
     }
 
     /// Verified to work with an ad-hoc signature — the API requires a valid signature,

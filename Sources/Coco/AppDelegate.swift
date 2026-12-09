@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -29,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastShownMood: Mood?
     private var statusBlock: StatusView!
     private let settings = SettingsWindow()
+    private let updater = AppUpdater()
     private var hideItem: NSMenuItem!
     /// The three she can be asked for. Held so the menu can grey them itself.
     private var actionItems: [NSMenuItem] = []
@@ -119,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // on a first launch this is started by `onHatched` instead. Hunger loses nothing
         // by it: `advance` charges real elapsed time whenever it is next called.
         windowObserver.start()
+        refreshLaunchAtLoginAfterUpdateIfNeeded()
+        configureUpdateSchedule()
         if hasHatched { retime(to: Self.awakeHz) }
         startHatchingIfNeeded()
     }
@@ -294,9 +298,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Quit Coco", #selector(quit), key: "q"))
         statusItem.menu = menu
 
-        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset in
+        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode in
             self?.applySettings(month: month, day: day, launchAtLogin: launchAtLogin,
-                                scale: scale, resetOnNextLaunch: reset)
+                                scale: scale, resetOnNextLaunch: reset,
+                                updateMode: updateMode)
+        }
+        settings.onCheckForUpdates = { [weak self] in
+            self?.checkForUpdates(userInitiated: true)
         }
     }
 
@@ -503,14 +511,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interaction.finish()
         settings.show(month: sim.state.birthdayMonth, day: sim.state.birthdayDay,
                       launchAtLogin: sim.state.launchAtLogin, scale: scale,
-                      resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false)
+                      resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false,
+                      updateMode: sim.state.effectiveUpdateMode,
+                      version: updater.currentVersion.description)
     }
 
     private func applySettings(month: Int?, day: Int?, launchAtLogin: Bool,
-                               scale newScale: Int, resetOnNextLaunch: Bool) {
+                               scale newScale: Int, resetOnNextLaunch: Bool,
+                               updateMode: UpdateMode) {
         sim.setBirthday(month: month, day: day)
         sim.setLaunchAtLogin(launchAtLogin)
         sim.setResetOnNextLaunch(resetOnNextLaunch)
+        let modeChanged = sim.state.effectiveUpdateMode != updateMode
+        sim.setUpdateMode(updateMode)
+        if modeChanged { configureUpdateSchedule() }
         if newScale != scale {
             sim.setScale(newScale)
             scale = newScale
@@ -520,6 +534,124 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keepPosition = nil
         }
         store.save(sim.state)
+    }
+
+    // MARK: - Updates
+
+    /// Ad-hoc signed updates change the app's cdhash, which can invalidate a prior
+    /// SMAppService registration. Re-register silently if the human enabled launch at login.
+    private func refreshLaunchAtLoginAfterUpdateIfNeeded() {
+        guard sim.state.launchAtLogin,
+              Bundle.main.bundleURL.pathExtension == "app",
+              SMAppService.mainApp.status != .enabled else { return }
+        try? SMAppService.mainApp.register()
+    }
+
+    private func configureUpdateSchedule() {
+        updater.configureSchedule(mode: sim.state.effectiveUpdateMode) { [weak self] in
+            self?.checkForUpdates(userInitiated: false)
+        }
+    }
+
+    private func checkForUpdates(userInitiated: Bool) {
+        guard !updater.isBusy else { return }
+        if !userInitiated {
+            guard hasHatched, !isDragging, interactionKind == nil else { return }
+        } else {
+            settings.setUpdateStatus("Checking for updates…", checking: true)
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.updater.checkForUpdates()
+                switch result {
+                case .upToDate(let version), .noReleasesPublished(let version):
+                    if userInitiated {
+                        self.settings.setUpdateStatus("Coco \(version) is up to date.", checking: false)
+                    }
+                case .updateAvailable(let release):
+                    if userInitiated {
+                        self.settings.setUpdateStatus("Coco \(release.version) is available.", checking: false)
+                        self.confirmAndInstall(release)
+                    } else {
+                        switch self.sim.state.effectiveUpdateMode {
+                        case .automatic:
+                            guard self.hasHatched, !self.isDragging, self.interactionKind == nil else { return }
+                            self.downloadAndInstall(release, userInitiated: false)
+                        case .askBeforeUpdating:
+                            guard self.updater.skippedVersionThisSession != release.version else { return }
+                            self.confirmAndInstall(release)
+                        case .manual:
+                            break
+                        }
+                    }
+                }
+            } catch {
+                if userInitiated {
+                    self.settings.setUpdateStatus(error.localizedDescription, checking: false)
+                } else {
+                    NSLog("Coco updater: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func confirmAndInstall(_ release: ReleaseInfo) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Coco \(release.version) is available"
+        var details = "You are currently running Coco \(updater.currentVersion)."
+        if !release.notes.isEmpty {
+            let preview = release.notes.count > 280
+                ? String(release.notes.prefix(280)) + "…"
+                : release.notes
+            details += "\n\n\(preview)"
+        }
+        alert.informativeText = details
+        alert.addButton(withTitle: "Update and Restart")
+        alert.addButton(withTitle: "Later")
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            downloadAndInstall(release, userInitiated: true)
+        } else {
+            updater.skippedVersionThisSession = release.version
+        }
+    }
+
+    private func downloadAndInstall(_ release: ReleaseInfo, userInitiated: Bool) {
+        if userInitiated {
+            settings.setUpdateStatus("Downloading Coco \(release.version)…", checking: true)
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let staged = try await self.updater.downloadAndVerify(release)
+                if userInitiated {
+                    self.settings.setUpdateStatus("Installing Coco \(release.version)…", checking: true)
+                }
+                try self.updater.installAndRelaunch(stagedApp: staged.appURL,
+                                                    stagingDir: staged.stagingDir) {
+                    self.interaction.finish()
+                    self.sim.advance(to: Date())
+                    self.store.save(self.sim.state)
+                }
+            } catch {
+                if userInitiated {
+                    self.settings.setUpdateStatus(error.localizedDescription, checking: false)
+                    let alert = NSAlert()
+                    alert.messageText = "Could not install Coco \(release.version)"
+                    alert.informativeText = error.localizedDescription
+                    alert.addButton(withTitle: "Open Release Page")
+                    alert.addButton(withTitle: "OK")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.open(release.htmlURL)
+                    }
+                } else {
+                    NSLog("Coco updater install failed: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     // MARK: - Loop
@@ -729,6 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         interaction.finish()
         windowObserver.stop()
+        updater.stopSchedule()
         sim.advance(to: Date())
         store.save(sim.state)
     }

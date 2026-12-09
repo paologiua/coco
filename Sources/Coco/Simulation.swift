@@ -258,4 +258,5 @@ final class Simulation {
     func setScale(_ scale: Int) { state.scale = scale }
     func setHidden(_ hidden: Bool) { state.hidden = hidden }
     func setResetOnNextLaunch(_ on: Bool) { state.resetOnNextLaunch = on }
+    func setUpdateMode(_ mode: UpdateMode) { state.updateMode = mode }
 }

@@ -4,9 +4,19 @@ set -euo pipefail
 
 APP_NAME="Coco"
 BUNDLE_ID="com.paologiua.coco"
-VERSION="1.0"
-BUILD="1"
+VERSION="${COCO_VERSION:-1.0.0}"
+BUILD="${COCO_BUILD:-1}"
 SDK_PATH="$(xcrun --show-sdk-path --sdk macosx)"
+
+NO_INSTALL=false
+MAKE_ZIP=false
+for arg in "$@"; do
+  case "$arg" in
+    --no-install) NO_INSTALL=true ;;
+    --zip)        MAKE_ZIP=true ;;
+    *) echo "Unknown argument: $arg"; exit 1 ;;
+  esac
+done
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -90,13 +100,21 @@ codesign --verify --strict "$APP"
 echo "built $APP"
 codesign -dvv "$APP" 2>&1 | grep -E "^(Identifier|Signature|TeamIdentifier)" || true
 
+if [ "$MAKE_ZIP" = true ]; then
+  ZIP="$ROOT/dist/${APP_NAME}-${VERSION}.zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  echo "packaged $ZIP"
+  shasum -a 256 "$ZIP"
+fi
+
 # 9. Install into /Applications and relaunch, by default.
 #
 #    Coco is always run from /Applications, never from dist/. Two copies is how you
 #    end up staring at a bug you already fixed: the build lands in dist/ while the
 #    thing on screen is whatever was installed last. It is also the only place the
 #    delivered app will ever live, so testing anywhere else tests the wrong bundle.
-if [ "${1:-}" = "--no-install" ]; then
+if [ "$NO_INSTALL" = true ]; then
   echo "skipped install (--no-install) — note that a running Coco is now older than this build"
   exit 0
 fi

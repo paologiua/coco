@@ -1,5 +1,15 @@
 import Foundation
 
+/// How Coco checks for and applies GitHub Release updates.
+enum UpdateMode: String, Codable, CaseIterable, Sendable {
+    /// Checks in the background and automatically installs & restarts when Coco is idle.
+    case automatic
+    /// Checks in the background and asks the human before downloading & restarting.
+    case askBeforeUpdating
+    /// Never checks automatically; updates only when clicking "Check for Updates…".
+    case manual
+}
+
 /// Everything Coco remembers between launches, as it appears on disk.
 ///
 /// Deliberately readable JSON: this file is the only record of a gift that is meant to
@@ -50,6 +60,12 @@ struct SavedState: Codable {
     /// — test it on the machine it is going to, then wipe the evidence.
     var resetOnNextLaunch: Bool?
 
+    /// Update preference (automatic / ask before updating / manual only). Optional for
+    /// backwards compatibility with pre-updater state files, defaulting to `.automatic`.
+    var updateMode: UpdateMode?
+
+    var effectiveUpdateMode: UpdateMode { updateMode ?? .automatic }
+
     var birthday: DateComponents? {
         guard let birthdayMonth, let birthdayDay else { return nil }
         return DateComponents(month: birthdayMonth, day: birthdayDay)
@@ -70,7 +86,8 @@ struct SavedState: Codable {
                    hidden: false,
                    forcedSleepUntil: nil,
                    scale: nil,
-                   resetOnNextLaunch: nil)
+                   resetOnNextLaunch: nil,
+                   updateMode: .automatic)
     }
 }
 
