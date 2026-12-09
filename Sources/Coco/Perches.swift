@@ -239,14 +239,26 @@ enum Perches {
     }
 
     /// Validate whether a perch at `(perchID, footX, expectedTopY)` is still present, unmoved
-    /// vertically, and unoccluded at `footX`.
+    /// (both vertically and horizontally), and unoccluded at `footX`.
+    ///
+    /// If `expectedMinX` and `expectedMaxX` are supplied, translating the entire window
+    /// horizontally (both edges shifted by > 4 pt) invalidates the perch so Coco slips off
+    /// immediately rather than sliding along a moving titlebar, whereas resizing a single
+    /// distant edge leaves her peacefully perched.
     static func validate(perchID: UInt32,
                          footX: Double,
                          expectedTopY: Double,
+                         expectedMinX: Double? = nil,
+                         expectedMaxX: Double? = nil,
                          in perches: [Perch]) -> Perch? {
         guard let current = perches.first(where: { $0.id == perchID }),
               abs(current.frame.maxY - expectedTopY) <= 2.5
         else { return nil }
+        if let minX = expectedMinX, let maxX = expectedMaxX {
+            let leftMoved = abs(Double(current.frame.minX) - minX) > 4.0
+            let rightMoved = abs(Double(current.frame.maxX) - maxX) > 4.0
+            if leftMoved && rightMoved { return nil }
+        }
         let footStillSupported = current.exposedTopSpans.contains { span in
             footX >= span.lowerBound - 12 && footX <= span.upperBound + 12
         }
@@ -273,7 +285,7 @@ final class WindowObserver {
     }
 
     private static let idleRefreshInterval = 3.5
-    private static let activePerchRefreshInterval = 0.25
+    private static let activePerchRefreshInterval = 0.15
 
     private var cached: [Perch] = []
     private var lastRefresh: Date = .distantPast

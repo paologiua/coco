@@ -176,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let perchLand = sequence("perch_land", 4) ?? []
         let perchPreen = sequence("perch_preen", 4) ?? []
         let perchTakeoff = sequence("perch_takeoff", 3) ?? []
+        let fall = sequence("fall", 4) ?? []
         let lookUp = load("look_up")
         let lookDown = load("look_down")
         let lookFront = load("look_front")
@@ -188,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let allFrames: [Sprite] = [idle, sad]
             + blink + petted + walk + fly + peck + struggle
             + [perchIdle, lookUp, lookDown, lookFront, lookFrontTilt].compactMap { $0 }
-            + perchBlink + perchLand + perchPreen + perchTakeoff
+            + perchBlink + perchLand + perchPreen + perchTakeoff + fall
         for frame in allFrames {
             if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
                 hatted[frame.name] = worn
@@ -198,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      walk: walk, fly: fly, peck: peck, struggle: struggle,
                      perchIdle: perchIdle, perchBlink: perchBlink,
                      perchLand: perchLand, perchPreen: perchPreen,
-                     perchTakeoff: perchTakeoff,
+                     perchTakeoff: perchTakeoff, fall: fall,
                      lookUp: lookUp, lookDown: lookDown,
                      lookFront: lookFront, lookFrontTilt: lookFrontTilt,
                      hatted: hatted)

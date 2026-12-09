@@ -11,6 +11,8 @@ enum Behaviour {
     case perched
     /// Pushing off from a window edge back into flight.
     case perchTakeoff
+    /// Slipping and tumbling after a perched window is moved, closed, or occluded, before catching air.
+    case falling
     case sleeping
     case dragged
     /// A short pose that plays out and hands control back: petted, eating, playing, refusing.
@@ -51,7 +53,8 @@ final class BehaviourDriver {
 
     /// True whenever Coco is spending wingbeat effort in the air.
     var isAirborne: Bool {
-        behaviour == .flying || behaviour == .perchingApproach || behaviour == .perchTakeoff
+        behaviour == .flying || behaviour == .perchingApproach
+            || behaviour == .perchTakeoff || behaviour == .falling
     }
 
     /// True while window geometry should be monitored closely (~4 Hz) so Coco reacts
@@ -93,6 +96,8 @@ final class BehaviourDriver {
     private struct PerchFlight {
         let perchID: UInt32
         let footX: Double
+        let windowMinX: Double
+        let windowMaxX: Double
         let start: CGPoint
         let control: CGPoint
         let landing: CGPoint
@@ -105,6 +110,8 @@ final class BehaviourDriver {
         let id: UInt32
         let footX: Double
         let topY: Double
+        let windowMinX: Double
+        let windowMaxX: Double
         var leaveAt: Date
         var nextMicroActionAt: Date
         var microGaze: GazeDirection?
@@ -121,9 +128,24 @@ final class BehaviourDriver {
         let startled: Bool
     }
 
+    private struct PerchFall {
+        enum Phase {
+            case slip
+            case dropping
+            case recovering
+        }
+        var phase: Phase
+        var elapsedInPhase: Double
+        var velocityY: Double
+        var horizontalDrift: Double
+        let startY: Double
+        let targetDropDistance: Double
+    }
+
     private var perchFlight: PerchFlight?
     private var activePerch: ActivePerch?
     private var perchDeparture: PerchDeparture?
+    private var perchFall: PerchFall?
     /// Saved across `beginDrag()` so a quick petting click on a perched bird returns her
     /// to her window edge instead of stranding her in mid-air.
     private var perchBeforeDrag: ActivePerch?
@@ -168,6 +190,8 @@ final class BehaviourDriver {
         let perchLand: [Sprite]
         let perchPreen: [Sprite]
         let perchTakeoff: [Sprite]
+        /// Slipping & tumbling when a perched window moves out from under her, then catching air.
+        let fall: [Sprite]
         /// Dedicated pixel-art gaze orientations for mouse awareness (drawn facing right;
         /// mirrored horizontally for left, never arbitrarily rotated).
         let lookUp: Sprite?
@@ -191,6 +215,7 @@ final class BehaviourDriver {
              perchLand: [Sprite] = [],
              perchPreen: [Sprite] = [],
              perchTakeoff: [Sprite] = [],
+             fall: [Sprite] = [],
              lookUp: Sprite? = nil,
              lookDown: Sprite? = nil,
              lookFront: Sprite? = nil,
@@ -209,6 +234,7 @@ final class BehaviourDriver {
             self.perchLand = perchLand
             self.perchPreen = perchPreen
             self.perchTakeoff = perchTakeoff
+            self.fall = fall
             self.lookUp = lookUp
             self.lookDown = lookDown
             self.lookFront = lookFront
@@ -396,12 +422,15 @@ final class BehaviourDriver {
             clearCuriosity(now: now)
             perchFlight = nil
             perchDeparture = nil
+            perchFall = nil
 
             // If she is already perched on a still-valid window edge, doze off right there!
             if let current = activePerch,
                let valid = Perches.validate(perchID: current.id,
                                             footX: current.footX,
                                             expectedTopY: current.topY,
+                                            expectedMinX: current.windowMinX,
+                                            expectedMaxX: current.windowMaxX,
                                             in: availablePerches) {
                 sleepingPerch = valid
                 sleepLanding = position
@@ -478,6 +507,8 @@ final class BehaviourDriver {
                    Perches.validate(perchID: saved.id,
                                     footX: saved.footX,
                                     expectedTopY: saved.topY,
+                                    expectedMinX: saved.windowMinX,
+                                    expectedMaxX: saved.windowMaxX,
                                     in: availablePerches) != nil {
                     enter(.perched)
                 } else {
@@ -509,6 +540,10 @@ final class BehaviourDriver {
         case .perchTakeoff:
             clearCuriosity(now: now)
             advancePerchTakeoff(dt: dt, now: now)
+
+        case .falling:
+            clearCuriosity(now: now)
+            advancePerchFall(dt: dt, now: now, screen: screen)
 
         case .walking, .flying:
             clearCuriosity(now: now)
@@ -593,8 +628,11 @@ final class BehaviourDriver {
         target = nil
         activePerch = nil
         perchDeparture = nil
+        perchFall = nil
         perchFlight = PerchFlight(perchID: choice.perch.id,
                                   footX: choice.footX,
+                                  windowMinX: Double(choice.perch.frame.minX),
+                                  windowMaxX: Double(choice.perch.frame.maxX),
                                   start: start,
                                   control: control,
                                   landing: landing,
@@ -655,6 +693,8 @@ final class BehaviourDriver {
                     id: flight.perchID,
                     footX: flight.footX,
                     topY: flight.landing.y,
+                    windowMinX: flight.windowMinX,
+                    windowMaxX: flight.windowMaxX,
                     leaveAt: now.addingTimeInterval(staySeconds),
                     nextMicroActionAt: now.addingTimeInterval(Double.random(in: 3.2...7.5)),
                     microGaze: nil,
@@ -673,12 +713,14 @@ final class BehaviourDriver {
             return
         }
 
-        // Dynamic window monitoring: close, minimize, Space switch, occlusion, or vertical/drag shift.
+        // Dynamic window monitoring: horizontal/vertical move, close, minimize, Space switch, or occlusion.
         if Perches.validate(perchID: perch.id,
                             footX: perch.footX,
                             expectedTopY: perch.topY,
+                            expectedMinX: perch.windowMinX,
+                            expectedMaxX: perch.windowMaxX,
                             in: availablePerches) == nil {
-            startPerchTakeoff(startled: true, now: now, in: screen)
+            startPerchFall(now: now, in: screen)
             return
         }
 
@@ -818,6 +860,109 @@ final class BehaviourDriver {
         }
     }
 
+    private func startPerchFall(now: Date, in screen: NSRect) {
+        clearCuriosity(now: now)
+        activePerch = nil
+        perchFlight = nil
+        perchDeparture = nil
+        nextPerchAllowedAt = now.addingTimeInterval(Double.random(in: 22...55))
+
+        let limit = originBounds(in: screen)
+        let floorY = max(screen.minY, limit.y.lowerBound)
+        let room = max(0.0, position.y - floorY)
+        let desiredDrop = Double.random(in: 140...220)
+        let targetDrop = min(desiredDrop, max(45.0, room - 65.0))
+        // Slight backward tumble drift as the ledge slips out from under her feet.
+        let drift = (facingRight ? -1.0 : 1.0) * Double.random(in: 14...26)
+
+        perchFall = PerchFall(phase: .slip,
+                              elapsedInPhase: 0,
+                              velocityY: -22.0,
+                              horizontalDrift: drift,
+                              startY: position.y,
+                              targetDropDistance: targetDrop)
+        enter(.falling)
+    }
+
+    private func advancePerchFall(dt: Double, now: Date, screen: NSRect) {
+        guard var fall = perchFall else {
+            enter(.resting)
+            return
+        }
+        let limit = originBounds(in: screen)
+        let floorY = max(screen.minY, limit.y.lowerBound)
+
+        switch fall.phase {
+        case .slip:
+            fall.elapsedInPhase += dt
+            position.x = min(max(position.x + fall.horizontalDrift * 0.45 * dt,
+                                 limit.x.lowerBound), limit.x.upperBound)
+            position.y = max(floorY, position.y + fall.velocityY * dt)
+            if fall.elapsedInPhase >= 0.18 {
+                fall.phase = .dropping
+                fall.elapsedInPhase = 0
+                if sprites.fall.count >= 3 {
+                    animator.play(Clip(frames: [sprites.fall[1], sprites.fall[2]], fps: 12, loops: true))
+                } else if !sprites.struggle.isEmpty {
+                    animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
+                }
+            }
+            perchFall = fall
+
+        case .dropping:
+            fall.elapsedInPhase += dt
+            fall.velocityY = max(-360.0, fall.velocityY - 720.0 * dt)
+            position.x = min(max(position.x + fall.horizontalDrift * dt,
+                                 limit.x.lowerBound), limit.x.upperBound)
+            position.y = max(floorY, position.y + fall.velocityY * dt)
+
+            let dropped = fall.startY - position.y
+            let nearFloor = (position.y - floorY) <= 68.0
+            if position.y <= floorY + 1.5 {
+                position.y = floorY
+                perchFall = nil
+                if sprites.perchLand.count >= 2 {
+                    react(with: Clip(frames: Array(sprites.perchLand.dropFirst()), fps: 8, loops: false))
+                } else {
+                    rest(for: Double.random(in: 2.5...5.0))
+                }
+                return
+            }
+
+            if dropped >= fall.targetDropDistance || nearFloor || fall.elapsedInPhase >= 0.72 {
+                fall.phase = .recovering
+                fall.elapsedInPhase = 0
+                if let catchFrame = sprites.fall.last {
+                    animator.play(.still(catchFrame))
+                } else {
+                    animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
+                }
+            }
+            perchFall = fall
+
+        case .recovering:
+            fall.elapsedInPhase += dt
+            // Wings flare open and scoop air underneath, smoothly braking descent into a gentle swoop.
+            fall.velocityY = min(42.0, fall.velocityY + 1400.0 * dt)
+            let forwardX = (facingRight ? 1.0 : -1.0) * 58.0 * dt
+            position.x = min(max(position.x + forwardX, limit.x.lowerBound), limit.x.upperBound)
+            position.y = max(floorY, position.y + fall.velocityY * dt)
+            perchFall = fall
+
+            if position.y <= floorY + 2.0 {
+                position.y = floorY
+                perchFall = nil
+                rest(for: Double.random(in: 2.5...5.0))
+                return
+            }
+            if fall.elapsedInPhase >= 0.24 {
+                perchFall = nil
+                startledUntil = now.addingTimeInterval(0.55)
+                flyTo(safeFloorTarget(in: screen))
+            }
+        }
+    }
+
     private func safeFloorTarget(in screen: NSRect) -> CGPoint {
         CGPoint(x: edgeBiasedX(in: screen),
                 y: screen.minY + Double.random(in: 0...min(45, screen.height * 0.12)))
@@ -827,6 +972,7 @@ final class BehaviourDriver {
         perchFlight = nil
         activePerch = nil
         perchDeparture = nil
+        perchFall = nil
     }
 
     // MARK: - Mouse Awareness
@@ -988,6 +1134,12 @@ final class BehaviourDriver {
                 animator.play(Clip(frames: sprites.perchTakeoff, fps: 9, loops: false))
             } else {
                 animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
+            }
+        case .falling:
+            if let slipFrame = sprites.fall.first {
+                animator.play(.still(slipFrame))
+            } else {
+                animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
             }
         case .dragged:
             animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
