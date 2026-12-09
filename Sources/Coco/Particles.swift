@@ -7,7 +7,7 @@ import AppKit
 /// at draw time anyway.
 @MainActor
 final class ParticleField {
-    enum Kind { case zzz, heart, note, seed, confetti, refused }
+    enum Kind { case zzz, heart, note, seed, confetti, refused, wary }
 
     struct Particle {
         var position: CGPoint       // stage pixels, origin top-left
@@ -55,6 +55,7 @@ final class ParticleField {
         case .seed:     colour = NSColor(srgbRed: 0.851, green: 0.769, blue: 0.549, alpha: 1)
         case .confetti: colour = Self.confettiColours.randomElement()!
         case .refused:  colour = NSColor(srgbRed: 0.86, green: 0.18, blue: 0.13, alpha: 1)
+        case .wary:     colour = NSColor(srgbRed: 0.96, green: 0.72, blue: 0.14, alpha: 1)
         }
         // Confetti falls; everything else rises. The stage's origin is top-left, so
         // rising means a negative dy.
@@ -74,7 +75,7 @@ final class ParticleField {
                                   velocity: CGVector(dx: drift + Double.random(in: -7...7) * unit,
                                                      dy: dy),
                                   age: 0,
-                                  lifetime: (kind == .confetti ? 1.6 : 2.2) * Double.random(in: 0.8...1.2),
+                                  lifetime: (kind == .confetti ? 1.6 : (kind == .wary ? 1.15 : 2.2)) * Double.random(in: 0.8...1.2),
                                   kind: kind,
                                   tint: colour))
     }
@@ -187,6 +188,13 @@ final class ParticleField {
                     "..#..",
                     ".#.#.",
                     "#...#"]
+        case .wary:
+            // A crisp exclamation mark when the cursor looms too close.
+            return ["..#..",
+                    "..#..",
+                    "..#..",
+                    ".....",
+                    "..#.."]
         }
     }
 }

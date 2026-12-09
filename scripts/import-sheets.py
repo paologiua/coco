@@ -50,9 +50,8 @@ FUZZ = "25%"
 PAD = 40        # source px kept around each bird, so loose seeds travel with the frame
 
 # Existing original sheets stay untouched unless explicitly re-imported.
-# New sheets added for Window Perching and Mouse Awareness:
-# - `sidestep` (frame 0 reused as `look_front`, already in the repo)
-# - `perch_idle`, `perch_land`, `perch_takeoff`, `perch_preen`, `look_gaze`
+# New sheets added for Window Perching, Falling, and Wary cursor tension:
+# - `perch_idle`, `perch_land`, `perch_takeoff`, `perch_preen`, `fall`, `wary`
 SHEETS = {
     "idle":   dict(rows=1, anchor="perch", names=["idle"]),
     "sad":    dict(rows=1, anchor="perch", names=["sad"]),
@@ -65,8 +64,6 @@ SHEETS = {
     # and for the same reason: her feet are off the ground, so a ground line would put
     # the bird wherever her dangling toes happened to reach in that frame.
     "struggle": dict(rows=2, anchor="air", names=[f"struggle_{i}" for i in range(8)]),
-    # Front-facing standing pose reused from existing `sidestep` sheet (frame 0).
-    "sidestep": dict(rows=1, anchor="front", names=["look_front"], indices=[0]),
     # Window-perching animations (tail/claws can dip slightly below rim into FLOOR_MARGIN).
     "perch_idle": dict(rows=1, anchor="air", names=["perch_idle", "perch_blink"], hard_alpha=True),
     "perch_land": dict(rows=2, anchor="perch", ref_index=3,
@@ -78,9 +75,9 @@ SHEETS = {
     # Slipping & tumbling when a perched window moves out from under her, then catching air.
     "fall": dict(rows=2, anchor="air",
                  names=[f"fall_{i}" for i in range(4)], hard_alpha=True),
-    # Mouse-awareness gaze orientations (profile up/down + front curious head tilt).
-    "look_gaze": dict(rows=1, anchor="gaze", ref_index=0,
-                      names=["look_up", "look_down", "look_front_tilt"], hard_alpha=True),
+    # Tense/worried pre-flee pose when cursor looms nearby.
+    "wary": dict(rows=2, anchor="perch",
+                 names=[f"wary_{i}" for i in range(4)], hard_alpha=True),
 }
 
 
@@ -327,16 +324,6 @@ def main():
             for name, f in zip(spec["names"], found):
                 if spec["anchor"] == "perch":
                     ax, target_x = f["x"], x0
-                    ay, target_y = f["y"] + f["h"], CANVAS_H - 1 - FLOOR_MARGIN
-                elif spec["anchor"] == "front":
-                    # Horizontally centred on Coco's standing body, feet on the ground line.
-                    ax, target_x = f["x"] + f["w"] / 2, CANVAS_W / 2
-                    ay, target_y = f["y"] + f["h"], CANVAS_H - 1 - FLOOR_MARGIN
-                elif spec["anchor"] == "gaze":
-                    if name.startswith("look_front"):
-                        ax, target_x = f["x"] + f["w"] / 2, CANVAS_W / 2
-                    else:
-                        ax, target_x = f["x"], x0
                     ay, target_y = f["y"] + f["h"], CANVAS_H - 1 - FLOOR_MARGIN
                 else:
                     ax, target_x = f["x"] + f["w"] / 2, CANVAS_W / 2

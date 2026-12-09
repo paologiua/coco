@@ -49,7 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var interactionKind: InteractionWindow.Kind?
     private var hoopGame = HoopGame()
     private let windowObserver = WindowObserver()
-    private let mouseTracker = MouseTracker()
     private var isDragging = false
     private var ticks = 0
     private var runningHz = AppDelegate.awakeHz
@@ -120,7 +119,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // on a first launch this is started by `onHatched` instead. Hunger loses nothing
         // by it: `advance` charges real elapsed time whenever it is next called.
         windowObserver.start()
-        mouseTracker.start()
         if hasHatched { retime(to: Self.awakeHz) }
         startHatchingIfNeeded()
     }
@@ -165,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let struggle = sequence("struggle", 8)
         else { return nil }
 
-        // Optional window-perching & mouse-awareness sprites (degrade gracefully if absent).
+        // Optional window-perching, falling & wary sprites (degrade gracefully if absent).
         let perchIdle = load("perch_idle")
         let perchBlink: [Sprite] = {
             if let closed = load("perch_blink"), let open = perchIdle {
@@ -177,10 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let perchPreen = sequence("perch_preen", 4) ?? []
         let perchTakeoff = sequence("perch_takeoff", 3) ?? []
         let fall = sequence("fall", 4) ?? []
-        let lookUp = load("look_up")
-        let lookDown = load("look_down")
-        let lookFront = load("look_front")
-        let lookFrontTilt = load("look_front_tilt")
+        let wary = sequence("wary", 4) ?? []
 
         // The hat is drawn into the art, so every frame has a hatted twin under the
         // same name. They stay optional: a frame whose twin is missing goes bare-headed
@@ -188,8 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var hatted: [String: Sprite] = [:]
         let allFrames: [Sprite] = [idle, sad]
             + blink + petted + walk + fly + peck + struggle
-            + [perchIdle, lookUp, lookDown, lookFront, lookFrontTilt].compactMap { $0 }
-            + perchBlink + perchLand + perchPreen + perchTakeoff + fall
+            + [perchIdle].compactMap { $0 }
+            + perchBlink + perchLand + perchPreen + perchTakeoff + fall + wary
         for frame in allFrames {
             if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
                 hatted[frame.name] = worn
@@ -199,9 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      walk: walk, fly: fly, peck: peck, struggle: struggle,
                      perchIdle: perchIdle, perchBlink: perchBlink,
                      perchLand: perchLand, perchPreen: perchPreen,
-                     perchTakeoff: perchTakeoff, fall: fall,
-                     lookUp: lookUp, lookDown: lookDown,
-                     lookFront: lookFront, lookFrontTilt: lookFrontTilt,
+                     perchTakeoff: perchTakeoff, fall: fall, wary: wary,
                      hatted: hatted)
     }
 
@@ -222,6 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                             y: screen.minY + 10)
         driver = BehaviourDriver(sim: sim, sprites: sprites,
                                  canvasSize: panel.frame.size, scale: scale, start: start)
+        driver.onWaryAlert = { [weak self] in
+            guard let self else { return }
+            self.particles.emit(.wary, at: self.emissionPoint)
+        }
         panel.setFrameOrigin(driver.displayPosition)
         if hasHatched, !sim.state.hidden { panel.showEverywhere() }
     }
@@ -576,9 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: observerMode)
         updateInteraction(dt: dt, screen: screen)
-        let mouseStimulus = mouseTracker.stimulus(at: now)
-        driver.tick(dt: dt, now: now, cursor: mouseStimulus.location,
-                    screen: screen, mouseStimulus: mouseStimulus)
+        driver.tick(dt: dt, now: now, cursor: NSEvent.mouseLocation, screen: screen)
         if driver.isAirborne { sim.spendFlightEnergy(seconds: dt) }
 
         if driver.behaviour == .sleeping {
@@ -734,7 +729,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         interaction.finish()
         windowObserver.stop()
-        mouseTracker.stop()
         sim.advance(to: Date())
         store.save(sim.state)
     }
