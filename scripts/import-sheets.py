@@ -49,8 +49,10 @@ FLOOR_MARGIN = 26
 FUZZ = "25%"
 PAD = 40        # source px kept around each bird, so loose seeds travel with the frame
 
-# `sidestep` exists on the Desktop and is deliberately absent: it is drawn but not
-# wired to any behaviour, and importing it would ship frames nothing draws.
+# Existing original sheets stay untouched unless explicitly re-imported.
+# New sheets added for Window Perching and Mouse Awareness:
+# - `sidestep` (frame 0 reused as `look_front`, already in the repo)
+# - `perch_idle`, `perch_land`, `perch_takeoff`, `perch_preen`, `look_gaze`
 SHEETS = {
     "idle":   dict(rows=1, anchor="perch", names=["idle"]),
     "sad":    dict(rows=1, anchor="perch", names=["sad"]),
@@ -63,6 +65,19 @@ SHEETS = {
     # and for the same reason: her feet are off the ground, so a ground line would put
     # the bird wherever her dangling toes happened to reach in that frame.
     "struggle": dict(rows=2, anchor="air", names=[f"struggle_{i}" for i in range(8)]),
+    # Front-facing standing pose reused from existing `sidestep` sheet (frame 0).
+    "sidestep": dict(rows=1, anchor="front", names=["look_front"], indices=[0]),
+    # Window-perching animations (tail/claws can dip slightly below rim into FLOOR_MARGIN).
+    "perch_idle": dict(rows=1, anchor="air", names=["perch_idle", "perch_blink"], hard_alpha=True),
+    "perch_land": dict(rows=2, anchor="perch", ref_index=3,
+                       names=[f"perch_land_{i}" for i in range(4)], hard_alpha=True),
+    "perch_takeoff": dict(rows=1, anchor="air",
+                          names=[f"perch_takeoff_{i}" for i in range(3)], hard_alpha=True),
+    "perch_preen": dict(rows=2, anchor="perch",
+                        names=[f"perch_preen_{i}" for i in range(4)], hard_alpha=True),
+    # Mouse-awareness gaze orientations (profile up/down + front curious head tilt).
+    "look_gaze": dict(rows=1, anchor="gaze", ref_index=0,
+                      names=["look_up", "look_down", "look_front_tilt"], hard_alpha=True),
 }
 
 
@@ -213,19 +228,39 @@ AIR_K = {}
 
 def main():
     global PERCHED
-    source = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else SOURCE
+    args = sys.argv[1:]
+    only = None
+    source = SOURCE
+    if "--only" in args:
+        idx = args.index("--only")
+        only = set(args[idx + 1:])
+        args = args[:idx]
+    if args:
+        source = Path(args[0]).expanduser()
+
+    # Pre-load PERCHED reference from existing idle.png when running selectively.
+    if (OUT / "idle.png").exists():
+        m = head_metrics(OUT / "idle.png")
+        if m:
+            PERCHED = dict(cheek=m[0], area=m[1])
+
     for sheet, spec in SHEETS.items():
+        if only is not None and sheet not in only:
+            continue
         plain = {}
         for suffix in ("", "_hat"):
             src = source / sheet / f"{sheet}{suffix}.png"
             if not src.exists():
                 print(f"  missing: {src}")
                 continue
-            found, rules = birds(src, spec["rows"])
-            if not found:
+            all_found, rules = birds(src, spec["rows"])
+            if not all_found:
                 print(f"  {src.name}: nothing found")
                 continue
-            ref = max(range(len(found)), key=lambda i: found[i]["h"])
+            indices = spec.get("indices")
+            found = [all_found[i] for i in indices if i < len(all_found)] if indices else all_found
+            ref_override = spec.get("ref_index")
+            ref = ref_override if (ref_override is not None and ref_override < len(found)) else max(range(len(found)), key=lambda i: found[i]["h"])
             if suffix == "":
                 scale = STAND_H / found[ref]["h"]
                 plain = dict(scale=scale, w=found[ref]["w"], index=ref)
@@ -245,18 +280,10 @@ def main():
             x0 = (CANVAS_W - widest * scale) / 2
 
             def margins(f):
-                """How far the crop may reach before it meets the next bird.
-
-                A flat margin caught the neighbour: the walk cycle's four frames sit
-                close together on the sheet, so 40 px around each one sliced a strip
-                off the bird beside it and shipped it as debris. Loose seeds and motion
-                ticks are small enough to have been filtered out of `found`, so they
-                are not neighbours and still travel with their frame.
-                """
+                """How far the crop may reach before it meets the next bird."""
                 left = right = top = bottom = PAD
-                # Rules count as neighbours: the crop must stop before one, or it
-                # ships a hairline down the side of the frame.
-                for o in found + rules:
+                # Rules and ALL birds on the sheet count as neighbours.
+                for o in all_found + rules:
                     if o is f:
                         continue
                     if o["x"] + o["w"] <= f["x"]:
@@ -273,19 +300,22 @@ def main():
                 ml, mr, mt, mb = margins(f)
                 cx0, cy0 = max(0, f["x"] - ml), max(0, f["y"] - mt)
                 crop = f"{f['w'] + ml + mr}x{f['h'] + mt + mb}+{cx0}+{cy0}"
-                # -extent's offset is the viewport origin in the scaled crop, so it is
-                # the anchor minus where the anchor should land.
                 vx = (ax - cx0) * scale - target_x
                 vy = (ay - cy0) * scale - target_y
+                alpha_ops = [
+                    "-channel", "A", "-threshold", "50%", "+channel",
+                    "(", "+clone", "-alpha", "extract",
+                    "-define", "connected-components:area-threshold=30",
+                    "-define", "connected-components:mean-color=true",
+                    "-connected-components", "8", "-threshold", "50%", ")",
+                    "-alpha", "off", "-compose", "CopyOpacity", "-composite",
+                ] if spec.get("hard_alpha") else []
                 run(keyed(src) + [
                     "-crop", crop, "+repage",
                     "-filter", "Box", "-resize", f"{scale * 100:.4f}%",
                     "-background", "none", "-alpha", "set", "-gravity", "none",
                     "-extent", f"{CANVAS_W}x{CANVAS_H}{vx:+.0f}{vy:+.0f}",
-                    # Stripped so a re-import is byte-identical when the art has not
-                    # changed. ImageMagick stamps a creation time into every PNG
-                    # otherwise, and all 52 frames show up as modified on every run,
-                    # which makes "did the drawing change?" unanswerable from a diff.
+                ] + alpha_ops + [
                     "-alpha", "on", "-strip",
                     f"PNG32:{OUT / (name + suffix + '.png')}"])
                 return dict(cx0=cx0, cy0=cy0, vx=vx, vy=vy)
@@ -293,11 +323,19 @@ def main():
             placed = {}
             for name, f in zip(spec["names"], found):
                 if spec["anchor"] == "perch":
-                    # Tail tip to a common left margin, ground line to the floor.
                     ax, target_x = f["x"], x0
                     ay, target_y = f["y"] + f["h"], CANVAS_H - 1 - FLOOR_MARGIN
+                elif spec["anchor"] == "front":
+                    # Horizontally centred on Coco's standing body, feet on the ground line.
+                    ax, target_x = f["x"] + f["w"] / 2, CANVAS_W / 2
+                    ay, target_y = f["y"] + f["h"], CANVAS_H - 1 - FLOOR_MARGIN
+                elif spec["anchor"] == "gaze":
+                    if name.startswith("look_front"):
+                        ax, target_x = f["x"] + f["w"] / 2, CANVAS_W / 2
+                    else:
+                        ax, target_x = f["x"], x0
+                    ay, target_y = f["y"] + f["h"], CANVAS_H - 1 - FLOOR_MARGIN
                 else:
-                    # Provisional only; the calibration below replaces it.
                     ax, target_x = f["x"] + f["w"] / 2, CANVAS_W / 2
                     ay, target_y = f["y"] + f["h"] / 2, CANVAS_H / 2
                 placed[name] = emit(name, f, scale, target_x, target_y, ax, ay)
