@@ -48,7 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let interaction = InteractionWindow()
     private var interactionKind: InteractionWindow.Kind?
     private var hoopGame = HoopGame()
-    private var lastPerchRefresh = Date.distantPast
+    private let windowObserver = WindowObserver()
+    private let mouseTracker = MouseTracker()
     private var isDragging = false
     private var ticks = 0
     private var runningHz = AppDelegate.awakeHz
@@ -118,6 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // and no idleness to notice, and the hatching runs off a timer of its own — so
         // on a first launch this is started by `onHatched` instead. Hunger loses nothing
         // by it: `advance` charges real elapsed time whenever it is next called.
+        windowObserver.start()
+        mouseTracker.start()
         if hasHatched { retime(to: Self.awakeHz) }
         startHatchingIfNeeded()
     }
@@ -162,15 +165,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let struggle = sequence("struggle", 8)
         else { return nil }
 
+        // Optional window-perching & mouse-awareness sprites (degrade gracefully if absent).
+        let perchIdle = load("perch_idle")
+        let perchBlink: [Sprite] = {
+            if let closed = load("perch_blink"), let open = perchIdle {
+                return [open, closed, closed, open]
+            }
+            return []
+        }()
+        let perchLand = sequence("perch_land", 4) ?? []
+        let perchPreen = sequence("perch_preen", 4) ?? []
+        let perchTakeoff = sequence("perch_takeoff", 3) ?? []
+        let lookUp = load("look_up")
+        let lookDown = load("look_down")
+        let lookFront = load("look_front")
+        let lookFrontTilt = load("look_front_tilt")
+
         // The hat is drawn into the art, so every frame has a hatted twin under the
         // same name. They stay optional: a frame whose twin is missing goes bare-headed
         // on the day rather than stopping the app from starting.
         var hatted: [String: Sprite] = [:]
-        for frame in [idle, sad] + blink + petted + walk + fly + peck + struggle {
-            if let worn = load("\(frame.name)_hat") { hatted[frame.name] = worn }
+        let allFrames: [Sprite] = [idle, sad]
+            + blink + petted + walk + fly + peck + struggle
+            + [perchIdle, lookUp, lookDown, lookFront, lookFrontTilt].compactMap { $0 }
+            + perchBlink + perchLand + perchPreen + perchTakeoff
+        for frame in allFrames {
+            if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
+                hatted[frame.name] = worn
+            }
         }
         return .init(idle: idle, sad: sad, blink: blink, petted: petted,
-                     walk: walk, fly: fly, peck: peck, struggle: struggle, hatted: hatted)
+                     walk: walk, fly: fly, peck: peck, struggle: struggle,
+                     perchIdle: perchIdle, perchBlink: perchBlink,
+                     perchLand: perchLand, perchPreen: perchPreen,
+                     perchTakeoff: perchTakeoff,
+                     lookUp: lookUp, lookDown: lookDown,
+                     lookFront: lookFront, lookFrontTilt: lookFrontTilt,
+                     hatted: hatted)
     }
 
     private var keepPosition: CGPoint?
@@ -533,16 +564,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             retime(to: Self.hiddenHz)
             return
         }
-        let screen = (panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        if sim.sleep == .awake {
-            lastPerchRefresh = .distantPast
-        } else if now.timeIntervalSince(lastPerchRefresh) >= 1 {
-            driver.availablePerches = Perches.visible()
-            lastPerchRefresh = now
+        let screen = currentScreen().visibleFrame
+        let observerMode: WindowObserver.Mode
+        if isDragging || interactionKind != nil {
+            observerMode = .paused
+        } else if driver.needsLivePerchTracking {
+            observerMode = .activePerch
+        } else {
+            observerMode = .idle
         }
+        driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: observerMode)
         updateInteraction(dt: dt, screen: screen)
-        driver.tick(dt: dt, now: now, cursor: NSEvent.mouseLocation, screen: screen)
-        if driver.behaviour == .flying { sim.spendFlightEnergy(seconds: dt) }
+        let mouseStimulus = mouseTracker.stimulus(at: now)
+        driver.tick(dt: dt, now: now, cursor: mouseStimulus.location,
+                    screen: screen, mouseStimulus: mouseStimulus)
+        if driver.isAirborne { sim.spendFlightEnergy(seconds: dt) }
 
         if driver.behaviour == .sleeping {
             particles.breatheZzz(dt: dt, at: emissionPoint)
@@ -564,6 +600,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         updateClickThrough()
         retime(to: driver.behaviour == .sleeping ? Self.asleepHz : Self.awakeHz)
+    }
+
+    /// Screen currently containing Coco's drawn body (supports multi-monitor and negative
+    /// coordinates reliably, even when dragged across displays).
+    private func currentScreen() -> NSScreen {
+        let centre = driver.bodyCentre
+        if let containing = NSScreen.screens.first(where: { $0.frame.contains(centre) }) {
+            return containing
+        }
+        return panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
     /// Just above and beside her head, on whichever side she is facing, in stage
@@ -641,7 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard hasHatched else { return }
         isDragging = false
         grabOffset = nil
-        let screen = (panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let screen = currentScreen().visibleFrame
 
         guard wasClick else {
             driver.endDrag(screen: screen)
@@ -686,6 +732,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         interaction.finish()
+        windowObserver.stop()
+        mouseTracker.stop()
         sim.advance(to: Date())
         store.save(sim.state)
     }
