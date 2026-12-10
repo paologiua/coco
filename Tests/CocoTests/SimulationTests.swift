@@ -471,4 +471,25 @@ struct SimulationTests {
 
         try? FileManager.default.removeItem(at: dir)
     }
+
+    @Test func focusCountdownFormattingForMenubarAndMenu() {
+        #expect(FocusCountdownFormat.compactMinutes(1500) == "25m")
+        #expect(FocusCountdownFormat.compactMinutes(1499) == "24m")
+        #expect(FocusCountdownFormat.compactMinutes(1104) == "18m")
+        #expect(FocusCountdownFormat.compactMinutes(119) == "1m")
+        #expect(FocusCountdownFormat.compactMinutes(60) == "1m")
+        #expect(FocusCountdownFormat.compactMinutes(59) == "<1m")
+        #expect(FocusCountdownFormat.compactMinutes(0.2) == "<1m")
+
+        #expect(FocusCountdownFormat.minutesAndSeconds(1500) == "25:00")
+        #expect(FocusCountdownFormat.minutesAndSeconds(1104) == "18:24")
+        #expect(FocusCountdownFormat.minutesAndSeconds(60) == "1:00")
+        #expect(FocusCountdownFormat.minutesAndSeconds(42) == "0:42")
+        #expect(FocusCountdownFormat.minutesAndSeconds(0) == "0:00")
+
+        // Expired focus never flashes 0:00 even before the next advance tick.
+        let s = hatched()
+        s.startFocus(at: epoch, minutes: 5)
+        #expect(s.focusRemaining(at: epoch.addingTimeInterval(300)) == nil)
+    }
 }

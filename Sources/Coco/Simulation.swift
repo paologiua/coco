@@ -278,7 +278,8 @@ final class Simulation {
 
     func focusRemaining(at now: Date) -> TimeInterval? {
         guard let until = focusUntil else { return nil }
-        return max(0, until.timeIntervalSince(now))
+        let remaining = until.timeIntervalSince(now)
+        return remaining > 0 ? remaining : nil
     }
 
     /// Returns `true` once after a live Focus session finishes naturally while awake.
@@ -305,5 +306,24 @@ final class Simulation {
     func setUpdateMode(_ mode: UpdateMode) { state.updateMode = mode }
     func setFocusDurationMinutes(_ minutes: Int) {
         state.focusDurationMinutes = SavedState.clampFocusDurationMinutes(minutes)
+    }
+}
+
+/// Pure formatters for Focus countdown labels across the menubar and open menu.
+enum FocusCountdownFormat {
+    /// Compact whole-minute badge (`25m`..`1m`, `<1m` in the final minute), matching the
+    /// minute shown in `minutesAndSeconds` without ticking every second.
+    static func compactMinutes(_ seconds: TimeInterval) -> String {
+        let total = max(1, Int(ceil(seconds)))
+        if total < 60 { return "<1m" }
+        return "\(total / 60)m"
+    }
+
+    /// Exact `mm:ss` countdown shown inside the open menu.
+    static func minutesAndSeconds(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(ceil(seconds)))
+        let minutes = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", minutes, secs)
     }
 }

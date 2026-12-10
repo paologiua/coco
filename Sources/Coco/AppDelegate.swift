@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var moodIcons: [String: NSImage] = [:]
 
     private var lastShownMood: Mood?
+    private var lastShownFocusBadge: String?
+    private var menuIsOpen = false
     private var statusBlock: StatusView!
     private let settings = SettingsWindow()
     private let updater = AppUpdater()
@@ -258,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.imagePosition = .imageLeading
         // Our own PNGs, never SF Symbols: a symbol name newer than macOS 15 returns nil
         // on the target machine and the icon silently disappears.
         //
@@ -392,6 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Menu
 
     func menuWillOpen(_ menu: NSMenu) {
+        menuIsOpen = true
+        let now = Date()
         interaction.finish()
         statusBlock.moodImage = moodIcons[sim.mood.rawValue]
         statusBlock.needs = sim.needs
@@ -412,22 +417,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = live
             item.image = menuGlyph(glyph, lit: live)
         }
-        if let remaining = sim.focusRemaining(at: Date()) {
-            focusItem.title = "Stop Focus (\(formatFocusRemaining(remaining)))"
-            focusItem.isEnabled = true
-            focusItem.image = menuGlyph("focus", lit: true)
+        updateFocusMenuItem(now: now)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsOpen = false
+    }
+
+    private func updateFocusMenuItem(now: Date) {
+        let title: String
+        let enabled: Bool
+        if let remaining = sim.focusRemaining(at: now) {
+            title = "Stop Focus (\(FocusCountdownFormat.minutesAndSeconds(remaining)))"
+            enabled = true
         } else {
-            focusItem.title = "Focus \(sim.focusDurationMinutes) min"
-            focusItem.isEnabled = live
-            focusItem.image = menuGlyph("focus", lit: live)
+            title = "Focus \(sim.focusDurationMinutes) min"
+            enabled = sim.canBeAsked
+        }
+        if focusItem.title != title { focusItem.title = title }
+        if focusItem.isEnabled != enabled { focusItem.isEnabled = enabled }
+        focusItem.image = menuGlyph("focus", lit: enabled)
+    }
+
+    private func updateFocusDisplay(now: Date) {
+        let badge = sim.focusRemaining(at: now).map(FocusCountdownFormat.compactMinutes)
+        if badge != lastShownFocusBadge {
+            lastShownFocusBadge = badge
+            if let badge {
+                statusItem.button?.attributedTitle = NSAttributedString(
+                    string: " \(badge)",
+                    attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
+                )
+                statusItem.length = NSStatusItem.variableLength
+            } else {
+                statusItem.button?.attributedTitle = NSAttributedString()
+                statusItem.length = NSStatusItem.squareLength
+            }
+        }
+        if menuIsOpen {
+            updateFocusMenuItem(now: now)
         }
     }
 
-    private func formatFocusRemaining(_ seconds: TimeInterval) -> String {
-        let clamped = max(1, Int(ceil(seconds)))
-        if clamped < 60 { return "\(clamped) s" }
-        let minutes = Int(ceil(Double(clamped) / 60.0))
-        return "\(minutes) min"
+    private func stopFocusUI(at now: Date) {
+        driver.cancelFocus(now: now)
+        updateFocusDisplay(now: now)
     }
 
     private func describe(_ mood: Mood) -> String {
@@ -524,7 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard sim.canBeAsked else { return }
         let now = Date()
         sim.putToSleep(at: now)
-        driver.cancelFocus(now: now)
+        stopFocusUI(at: now)
         particles.clear()
         showMood()
     }
@@ -533,7 +567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = Date()
         if sim.isFocusing {
             sim.cancelFocus()
-            driver.cancelFocus(now: now)
+            stopFocusUI(at: now)
             return
         }
         interaction.finish()
@@ -542,6 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
         sim.startFocus(at: now)
         driver.beginFocus(now: now, in: currentScreen().visibleFrame)
+        updateFocusDisplay(now: now)
     }
 
     /// A refusal is shown on Coco herself, not by grey text in a menu.
@@ -570,7 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         birthdayLetter.close()
         sim.setHidden(!sim.state.hidden)
         if sim.state.hidden {
-            driver.cancelFocus(now: Date())
+            stopFocusUI(at: Date())
             panel.orderOut(nil)
         } else {
             panel.showEverywhere()
@@ -769,7 +804,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 interaction.finish()
                 driver.completeFocus(now: now, in: currentScreen().visibleFrame)
             }
+            updateFocusDisplay(now: now)
             showMood()
+        } else if menuIsOpen {
+            updateFocusMenuItem(now: now)
         }
         if ticks % Int(runningHz * 60) == 0 {
             // A force-quit or a crash should cost a minute of Coco's life, not all of it.

@@ -1467,10 +1467,9 @@ struct BehaviourTests {
         let farCursor = CGPoint(x: -5000, y: -5000)
 
         var chirps = 0
-        var fluffs = 0
         var nibbles = 0
+        var sawCalmMicroAction = false
         driver.onChirp = { chirps += 1 }
-        driver.onFluff = { fluffs += 1 }
         driver.onNibble = { nibbles += 1 }
 
         sim.startFocus(at: now, minutes: 25)
@@ -1481,7 +1480,13 @@ struct BehaviourTests {
         for i in 1...1600 {
             let t = now.addingTimeInterval(Double(i) * 0.1)
             driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
-            if driver.behaviour == .perched { landed = true }
+            if driver.behaviour == .perched {
+                landed = true
+                let name = driver.frame.name
+                if name.hasPrefix("perch_preen_") || name.hasPrefix("stretch_") || name.hasPrefix("fluff_") {
+                    sawCalmMicroAction = true
+                }
+            }
             if landed && driver.behaviour != .perched {
                 leftAfterLanding = true
                 break
@@ -1490,8 +1495,9 @@ struct BehaviourTests {
 
         #expect(landed, "expected Coco to fly onto the window perch for Focus")
         #expect(!leftAfterLanding, "Coco must stay calmly perched for the duration of Focus")
-        #expect(chirps == 0 && fluffs == 0 && nibbles == 0,
-                "expected no distracting micro-actions during Focus")
+        #expect(sawCalmMicroAction, "expected occasional preen, stretch, or fluff micro-action during Focus")
+        #expect(chirps == 0 && nibbles == 0,
+                "expected no chirping or corner-nibbling during Focus")
     }
 
     @Test func focusGetsWaryInPlaceWhenCursorApproachesWithoutFleeing() throws {

@@ -125,6 +125,7 @@ final class BehaviourDriver {
         case preening
         case chirping
         case fluffing
+        case stretching
     }
 
     /// Short autonomous flourish played while resting on the floor (interruptible by cursor).
@@ -132,6 +133,7 @@ final class BehaviourDriver {
     private var nextGroundPreenAt: Date = .distantPast
     private var nextChirpAt: Date = .distantPast
     private var nextFluffAt: Date = .distantPast
+    private var nextFocusMicroActionAt: Date = .distantPast
     private var nextDrowsyZzzAt: Date?
     /// Set after a drag release or tumble recovery so Coco shakes her feathers on touchdown.
     private var pendingFluffOnLanding = false
@@ -567,6 +569,9 @@ final class BehaviourDriver {
                     microAction: nil
                 )
             }
+            if isFocusing {
+                nextFocusMicroActionAt = now.addingTimeInterval(Double.random(in: 30...65))
+            }
             if !sprites.stretch.isEmpty {
                 playWakeStretch()
             } else if activePerch != nil {
@@ -682,6 +687,10 @@ final class BehaviourDriver {
             if isFocusing {
                 if !isAtFocusCorner(in: screen) {
                     settleForFocus(in: screen)
+                } else if now >= nextFocusMicroActionAt,
+                          let action = pickFocusMicroAction(now: now) {
+                    restingMicroAction = action
+                    playFocusMicroAction(action, now: now)
                 }
                 return
             }
@@ -1218,9 +1227,17 @@ final class BehaviourDriver {
 
         tickDrowsyZzz(now: now)
 
-        // During Focus, stay quietly perched with calm blinking — no voluntary departure,
-        // corner nibbling, chirping, fluffing, or restless turning.
-        if isFocusing { return }
+        // During Focus, stay quietly perched with calm blinking and occasional cozy
+        // in-place micro-actions (preen, stretch, fluff) — never departing, nibbling,
+        // chirping, or randomly flipping direction.
+        if isFocusing {
+            if now >= nextFocusMicroActionAt, let action = pickFocusMicroAction(now: now) {
+                perch.microAction = action
+                activePerch = perch
+                playFocusMicroAction(action, now: now)
+            }
+            return
+        }
 
         // Voluntary departure once perch stay has elapsed.
         if now >= perch.leaveAt {
@@ -1652,7 +1669,7 @@ final class BehaviourDriver {
         animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
     }
 
-    private func playWakeStretch() {
+    private func makeStretchClip() -> Clip {
         let frames: [Sprite]
         if sprites.stretch.count >= 4 {
             // Hold the peak wing-and-leg stretch beat briefly before tucking back in.
@@ -1662,7 +1679,11 @@ final class BehaviourDriver {
         } else {
             frames = sprites.stretch
         }
-        react(with: Clip(frames: frames, fps: 5.5, loops: false))
+        return Clip(frames: frames, fps: 5.5, loops: false)
+    }
+
+    private func playWakeStretch() {
+        react(with: makeStretchClip())
     }
 
     private func makeFluffClip() -> Clip {
@@ -2028,6 +2049,7 @@ final class BehaviourDriver {
         interactionTarget = nil
         startledUntil = .distantPast
         pendingFluffOnLanding = false
+        nextFocusMicroActionAt = now.addingTimeInterval(Double.random(in: 25...55))
         if behaviour == .dragged || sim.sleep != .awake { return }
 
         if let perch = activePerch,
@@ -2160,6 +2182,36 @@ final class BehaviourDriver {
             destX = min(max(position.x + shift, limit.x.lowerBound), limit.x.upperBound)
         }
         return CGPoint(x: destX, y: floorY)
+    }
+
+    private func pickFocusMicroAction(now: Date) -> IdleMicroAction? {
+        nextFocusMicroActionAt = now.addingTimeInterval(Double.random(in: 35...75))
+        guard !isDrowsy else { return nil }
+        var pool: [(action: IdleMicroAction, weight: Double)] = []
+        if !sprites.perchPreen.isEmpty { pool.append((.preening, 0.45)) }
+        if !sprites.stretch.isEmpty { pool.append((.stretching, 0.35)) }
+        if !sprites.fluff.isEmpty, sim.mood != .sad, now >= nextFluffAt { pool.append((.fluffing, 0.20)) }
+        let total = pool.reduce(0) { $0 + $1.weight }
+        guard total > 0 else { return nil }
+        var roll = Double.random(in: 0..<total)
+        for entry in pool {
+            if roll < entry.weight { return entry.action }
+            roll -= entry.weight
+        }
+        return pool.last?.action
+    }
+
+    private func playFocusMicroAction(_ action: IdleMicroAction, now: Date) {
+        switch action {
+        case .preening:
+            playPreenClip()
+        case .stretching:
+            animator.play(makeStretchClip())
+        case .fluffing:
+            playFluffClip(now: now)
+        case .chirping:
+            break
+        }
     }
 
     private func celebrateFocus() {
