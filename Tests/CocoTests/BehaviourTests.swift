@@ -32,7 +32,8 @@ struct BehaviourTests {
     }
 
     func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false,
-                    withPerchLand: Bool = false) throws -> BehaviourDriver {
+                    withPerchLand: Bool = false,
+                    withBudgieAnims: Bool = false) throws -> BehaviourDriver {
         func many(_ stem: String, _ count: Int) throws -> [Sprite] {
             try (0..<count).map { try fixture("\(stem)_\($0)") }
         }
@@ -49,6 +50,9 @@ struct BehaviourTests {
                                            struggle: try many("struggle", 8),
                                            perchLand: withPerchLand ? try many("perch_land", 4) : [],
                                            perchPreen: withPerchPreen ? try many("perch_preen", 4) : [],
+                                           stretch: withBudgieAnims ? try many("stretch", 4) : [],
+                                           fluff: withBudgieAnims ? try many("fluff", 4) : [],
+                                           headbob: withBudgieAnims ? try many("headbob", 4) : [],
                                            hatted: [:])
         return BehaviourDriver(sim: sim, sprites: set,
                                canvasSize: CGSize(width: Double(Canvas.width),
@@ -785,5 +789,186 @@ struct BehaviourTests {
         #expect(sawPerchLand, "expected perch_land frames on high window")
         #expect(driver.behaviour == .perched)
         #expect(abs(driver.position.y - 710) < 1)
+    }
+
+    // MARK: - Budgerigar animations (stretch, fluff, headbob)
+
+    @Test func wakingFromSleepPlaysStretchBeforeResting() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withBudgieAnims: true)
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        sim.machineWentIdle()
+        for i in 0..<60 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                        cursor: farCursor, screen: screen)
+            if driver.behaviour == .sleeping { break }
+        }
+        #expect(driver.behaviour == .sleeping)
+
+        sim.humanReturned()
+        var seenStretch: Set<String> = []
+        var finishedIntoResting = false
+        for i in 0..<30 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(10 + Double(i) * 0.1),
+                        cursor: farCursor, screen: screen)
+            if driver.frame.name.hasPrefix("stretch_") {
+                seenStretch.insert(driver.frame.name)
+            }
+            if !seenStretch.isEmpty && driver.behaviour == .resting {
+                finishedIntoResting = true
+                break
+            }
+        }
+        #expect(seenStretch.contains("stretch_0"))
+        #expect(seenStretch.contains("stretch_2"))
+        #expect(finishedIntoResting, "expected wake-up stretch to finish into resting")
+    }
+
+    @Test func fluffPlaysAndEmitsFeathersAfterDragReleaseAndHumanDrop() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true, withBudgieAnims: true)
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        var fluffEvents = 0
+        driver.onFluff = { fluffEvents += 1 }
+
+        // 1. Open-air drag release -> flies to edge -> fluffs on landing.
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 500, y: 300))
+        driver.endDrag(screen: screen)
+        #expect(driver.behaviour == .flying)
+
+        var sawFluffAfterOpenDrag = false
+        for i in 0..<80 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                        cursor: farCursor, screen: screen)
+            if driver.frame.name.hasPrefix("fluff_") {
+                sawFluffAfterOpenDrag = true
+                break
+            }
+        }
+        #expect(sawFluffAfterOpenDrag, "expected fluff & shake when landing after drag")
+        #expect(fluffEvents >= 1)
+
+        // 2. Drop onto a window edge -> lands and immediately fluffs on the perch.
+        let beforeWindowDrop = fluffEvents
+        let window = Perch(id: 88,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 440))
+        let dropCursor = driver.bodyCentre
+        driver.endDrag(screen: screen)
+
+        var sawFluffOnPerch = false
+        for i in 0..<40 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(20 + Double(i) * 0.05),
+                        cursor: dropCursor, screen: screen)
+            if driver.behaviour == .perched && driver.frame.name.hasPrefix("fluff_") {
+                sawFluffOnPerch = true
+                break
+            }
+        }
+        #expect(sawFluffOnPerch, "expected fluff & shake upon settling onto dropped window perch")
+        #expect(fluffEvents > beforeWindowDrop)
+
+        // 3. Feather particle matrix & source band sanity.
+        let matrix = ParticleField.matrix(for: .feather)
+        #expect(matrix.count == 5 && matrix.allSatisfy { $0.count == 5 })
+        #expect(driver.fluffSource.width > 0 && driver.fluffSource.height > 0)
+    }
+
+    @Test func celebrateAndHappyMomentsPlayHeadbobDance() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withBudgieAnims: true)
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        // celebrate() plays the head-bob dance when sprites are present.
+        driver.celebrate()
+        var seenCelebrateFrames: Set<String> = []
+        var finished = false
+        for i in 0..<30 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: farCursor, screen: screen)
+            if driver.frame.name.hasPrefix("headbob_") {
+                seenCelebrateFrames.insert(driver.frame.name)
+            }
+            if !seenCelebrateFrames.isEmpty && driver.behaviour == .resting {
+                finished = true
+                break
+            }
+        }
+        #expect(seenCelebrateFrames.contains("headbob_0"))
+        #expect(seenCelebrateFrames.contains("headbob_2"))
+        #expect(finished)
+
+        // Happy Coco also occasionally breaks into a spontaneous head-bob dance.
+        var sawSpontaneousHeadbob = false
+        var chirps = 0
+        driver.onChirp = { chirps += 1 }
+        for i in 0..<2400 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(5 + Double(i) * 0.1),
+                        cursor: farCursor, screen: screen)
+            if driver.behaviour == .resting && driver.frame.name.hasPrefix("headbob_") {
+                sawSpontaneousHeadbob = true
+                break
+            }
+        }
+        #expect(sawSpontaneousHeadbob, "expected happy Coco to spontaneously head-bob")
+        #expect(chirps >= 1)
+    }
+
+    /// When a perched window disappears and Coco tumbles (`.falling`), recovers, and lands
+    /// on the floor, her post-fall fluff & shake must play through cleanly rather than being
+    /// cut off by `startledUntil` on the next tick.
+    @Test func fallingFromMovingWindowPlaysFullFluffOnLanding() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true, withBudgieAnims: true)
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        var fluffEvents = 0
+        driver.onFluff = { fluffEvents += 1 }
+
+        // Place her perched on a window at y = 260.
+        let window = Perch(id: 55,
+                           frame: CGRect(x: 200, y: 60, width: 500, height: 200),
+                           exposedTopSpans: [292...664],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 270))
+        driver.endDrag(screen: screen)
+        for i in 0..<40 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: farCursor, screen: screen)
+            if driver.behaviour == .perched { break }
+        }
+        #expect(driver.behaviour == .perched)
+
+        // Let any initial drop fluff finish, then pull the window away to trigger `.falling`.
+        for i in 0..<25 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(3 + Double(i) * 0.05),
+                        cursor: farCursor, screen: screen)
+        }
+        let beforeFallFluffs = fluffEvents
+        driver.availablePerches = []
+
+        var sawFalling = false
+        var seenFluffFrames: Set<String> = []
+        for i in 0..<120 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(5 + Double(i) * 0.05),
+                        cursor: farCursor, screen: screen)
+            if driver.behaviour == .falling { sawFalling = true }
+            if sawFalling && driver.frame.name.hasPrefix("fluff_") {
+                seenFluffFrames.insert(driver.frame.name)
+            }
+            if seenFluffFrames.contains("fluff_3") { break }
+        }
+
+        #expect(sawFalling, "expected Coco to enter .falling when perched window vanished")
+        #expect(seenFluffFrames.contains("fluff_1") && seenFluffFrames.contains("fluff_3"),
+                "expected full fluff & shake clip after fall, saw \(seenFluffFrames)")
+        #expect(fluffEvents > beforeFallFluffs)
     }
 }

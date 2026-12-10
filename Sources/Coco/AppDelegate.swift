@@ -180,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let perchTakeoff = sequence("perch_takeoff", 3) ?? []
         let fall = sequence("fall", 4) ?? []
         let wary = sequence("wary", 4) ?? []
+        let stretch = sequence("stretch", 4) ?? []
+        let fluff = sequence("fluff", 4) ?? []
+        let headbob = sequence("headbob", 4) ?? []
 
         // The hat is drawn into the art, so every frame has a hatted twin under the
         // same name. They stay optional: a frame whose twin is missing goes bare-headed
@@ -189,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             + blink + petted + walk + fly + peck + struggle
             + [perchIdle].compactMap { $0 }
             + perchBlink + perchLand + perchPreen + perchTakeoff + fall + wary
+            + stretch + fluff + headbob
         for frame in allFrames {
             if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
                 hatted[frame.name] = worn
@@ -199,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      perchIdle: perchIdle, perchBlink: perchBlink,
                      perchLand: perchLand, perchPreen: perchPreen,
                      perchTakeoff: perchTakeoff, fall: fall, wary: wary,
+                     stretch: stretch, fluff: fluff, headbob: headbob,
                      hatted: hatted)
     }
 
@@ -230,6 +235,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         driver.onDrowsyZzz = { [weak self] in
             guard let self else { return }
             self.particles.emit(.zzz, at: self.emissionPoint, drift: Double(ParticleField.pip))
+        }
+        driver.onFluff = { [weak self] in
+            guard let self else { return }
+            self.particles.burst(.feather, count: Int.random(in: 2...3), across: self.driver.fluffSource)
         }
         panel.setFrameOrigin(driver.displayPosition)
         if hasHatched, !sim.state.hidden { panel.showEverywhere() }

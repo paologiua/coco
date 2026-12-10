@@ -78,6 +78,13 @@ SHEETS = {
     # Tense/worried pre-flee pose when cursor looms nearby.
     "wary": dict(rows=2, anchor="perch",
                  names=[f"wary_{i}" for i in range(4)], hard_alpha=True),
+    # Classic budgerigar animations: wake-up stretch, fluff & shake, happy head-bob dance.
+    "stretch": dict(rows=2, anchor="perch", ref_index=3,
+                    names=[f"stretch_{i}" for i in range(4)], hard_alpha=True),
+    "fluff": dict(rows=2, anchor="perch", ref_index=3,
+                  names=[f"fluff_{i}" for i in range(4)], hard_alpha=True),
+    "headbob": dict(rows=2, anchor="perch", ref_index=1,
+                    names=[f"headbob_{i}" for i in range(4)], hard_alpha=True),
 }
 
 

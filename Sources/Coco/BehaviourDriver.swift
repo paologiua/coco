@@ -117,13 +117,17 @@ final class BehaviourDriver {
     private enum IdleMicroAction {
         case preening
         case chirping
+        case fluffing
     }
 
     /// Short autonomous flourish played while resting on the floor (interruptible by cursor).
     private var restingMicroAction: IdleMicroAction?
     private var nextGroundPreenAt: Date = .distantPast
     private var nextChirpAt: Date = .distantPast
+    private var nextFluffAt: Date = .distantPast
     private var nextDrowsyZzzAt: Date?
+    /// Set after a drag release or tumble recovery so Coco shakes her feathers on touchdown.
+    private var pendingFluffOnLanding = false
 
     // MARK: - Window Perching State
 
@@ -197,6 +201,8 @@ final class BehaviourDriver {
     var onChirp: (() -> Void)?
     /// Fires sporadically while awake Coco is drowsy before Deep Sleep.
     var onDrowsyZzz: (() -> Void)?
+    /// Fires when Coco puffs up and shakes her feathers (spawns 2–3 floating feathers).
+    var onFluff: (() -> Void)?
 
     struct SpriteSet {
         let idle, sad: Sprite
@@ -232,6 +238,10 @@ final class BehaviourDriver {
         let fall: [Sprite]
         /// Worried / tense loop shown when the cursor approaches too close before she flees.
         let wary: [Sprite]
+        /// Classic budgerigar animations: wake-up stretch, fluff & shake, happy head-bob dance.
+        let stretch: [Sprite]
+        let fluff: [Sprite]
+        let headbob: [Sprite]
         /// The same poses with the party hat drawn in, keyed by the plain sprite's
         /// name. The hat is part of the art now, so nothing is positioned at runtime.
         let hatted: [String: Sprite]
@@ -251,6 +261,9 @@ final class BehaviourDriver {
              perchTakeoff: [Sprite] = [],
              fall: [Sprite] = [],
              wary: [Sprite] = [],
+             stretch: [Sprite] = [],
+             fluff: [Sprite] = [],
+             headbob: [Sprite] = [],
              hatted: [String: Sprite]) {
             self.idle = idle
             self.sad = sad
@@ -267,6 +280,9 @@ final class BehaviourDriver {
             self.perchTakeoff = perchTakeoff
             self.fall = fall
             self.wary = wary
+            self.stretch = stretch
+            self.fluff = fluff
+            self.headbob = headbob
             self.hatted = hatted
         }
     }
@@ -367,6 +383,15 @@ final class BehaviourDriver {
         return CGRect(x: box.minX, y: top, width: box.width, height: clearance / 2)
     }
 
+    /// The band around her upper body where loose feathers puff out during a fluff & shake.
+    var fluffSource: CGRect {
+        let box = sprites.idle.drawnBounds
+        return CGRect(x: box.minX + box.width * 0.15,
+                      y: Double(Canvas.particleHeadroom) + box.minY + 4,
+                      width: box.width * 0.7,
+                      height: box.height * 0.35)
+    }
+
     /// The band her body centre can actually be moved into on this screen.
     func reachableCentreX(in screen: NSRect) -> ClosedRange<Double> {
         let offset = bodyCentre.x - position.x
@@ -412,6 +437,7 @@ final class BehaviourDriver {
         // Priority 3: Sleep (deep sleep or idle nap).
         if sim.sleep != .awake {
             restingMicroAction = nil
+            pendingFluffOnLanding = false
             nextDrowsyZzzAt = nil
             perchFlight = nil
             perchDeparture = nil
@@ -461,11 +487,37 @@ final class BehaviourDriver {
             return
         }
         sleepLanding = nil
+        let wokePerch = sleepingPerch
         sleepingPerch = nil
-        if behaviour == .sleeping { enter(.resting) }
+        if behaviour == .sleeping {
+            if let perch = wokePerch, perch.isApplicationWindow,
+               Perches.validate(perchID: perch.id,
+                                footX: bodyCentre.x,
+                                expectedTopY: perch.frame.maxY,
+                                in: availablePerches) != nil {
+                activePerch = ActivePerch(
+                    id: perch.id,
+                    footX: bodyCentre.x,
+                    topY: Double(perch.frame.maxY),
+                    windowMinX: Double(perch.frame.minX),
+                    windowMaxX: Double(perch.frame.maxX),
+                    leaveAt: now.addingTimeInterval(Double.random(in: 14...36)),
+                    nextMicroActionAt: now.addingTimeInterval(Double.random(in: 3.5...7.5)),
+                    microAction: nil
+                )
+            }
+            if !sprites.stretch.isEmpty {
+                playWakeStretch()
+            } else if activePerch != nil {
+                enter(.perched)
+            } else {
+                enter(.resting)
+            }
+        }
 
         // Priority 4: Active user interaction (Food or Hoop).
         if let point = interactionTarget {
+            pendingFluffOnLanding = false
             clearPerchingState()
             let offset = CGPoint(x: bodyCentre.x - position.x, y: bodyCentre.y - position.y)
             let limit = originBounds(in: screen)
@@ -726,8 +778,10 @@ final class BehaviourDriver {
                             footX: flight.footX,
                             expectedTopY: flight.landing.y,
                             in: availablePerches) == nil {
+            let wasHumanDrop = flight.placedByHuman
             perchFlight = nil
             nextPerchAllowedAt = now.addingTimeInterval(Double.random(in: 12...24))
+            if wasHumanDrop { pendingFluffOnLanding = true }
             flyTo(safeFloorTarget(in: screen))
             return
         }
@@ -778,8 +832,13 @@ final class BehaviourDriver {
                     nextMicroActionAt: now.addingTimeInterval(Double.random(in: 3.2...7.5)),
                     microAction: nil
                 )
+                let wasHumanDrop = flight.placedByHuman
                 perchFlight = nil
                 enter(.perched)
+                if wasHumanDrop, !sprites.fluff.isEmpty {
+                    activePerch?.microAction = .fluffing
+                    playFluffClip(now: now)
+                }
             }
         }
     }
@@ -834,15 +893,20 @@ final class BehaviourDriver {
                 return
             }
             let roll = Double.random(in: 0...1)
-            if roll < 0.38, !sprites.perchPreen.isEmpty {
+            if roll < 0.34, !sprites.perchPreen.isEmpty {
                 perch.microAction = .preening
                 activePerch = perch
                 playPreenClip()
-            } else if roll >= 0.38, roll < 0.58, sim.mood == .happy, now >= nextChirpAt {
+            } else if roll >= 0.34, roll < 0.54, sim.mood == .happy, now >= nextChirpAt {
                 perch.microAction = .chirping
                 activePerch = perch
-                startChirp(perched: true, now: now)
-            } else if roll >= 0.58, roll < 0.78 {
+                startHappyFlourish(perched: true, now: now)
+            } else if roll >= 0.54, roll < 0.66, sim.mood != .sad,
+                      !sprites.fluff.isEmpty, now >= nextFluffAt {
+                perch.microAction = .fluffing
+                activePerch = perch
+                playFluffClip(now: now)
+            } else if roll >= 0.66, roll < 0.84 {
                 facingRight.toggle()
                 perch.nextMicroActionAt = now.addingTimeInterval(Double.random(in: 3.2...7.5))
                 activePerch = perch
@@ -969,13 +1033,7 @@ final class BehaviourDriver {
             let dropped = fall.startY - position.y
             let nearFloor = (position.y - floorY) <= 68.0
             if position.y <= floorY + 1.5 {
-                position.y = floorY
-                perchFall = nil
-                if sprites.perchLand.count >= 2 {
-                    react(with: Clip(frames: Array(sprites.perchLand.dropFirst()), fps: 8, loops: false))
-                } else {
-                    rest(for: Double.random(in: 2.5...5.0))
-                }
+                finishFallOnFloor(floorY: floorY, allowLandFallback: true)
                 return
             }
 
@@ -1000,16 +1058,27 @@ final class BehaviourDriver {
             perchFall = fall
 
             if position.y <= floorY + 2.0 {
-                position.y = floorY
-                perchFall = nil
-                rest(for: Double.random(in: 2.5...5.0))
+                finishFallOnFloor(floorY: floorY, allowLandFallback: false)
                 return
             }
             if fall.elapsedInPhase >= 0.24 {
                 perchFall = nil
                 startledUntil = now.addingTimeInterval(0.55)
+                pendingFluffOnLanding = true
                 flyTo(safeFloorTarget(in: screen))
             }
+        }
+    }
+
+    private func finishFallOnFloor(floorY: Double, allowLandFallback: Bool) {
+        position.y = floorY
+        perchFall = nil
+        if !sprites.fluff.isEmpty {
+            playFluffReaction()
+        } else if allowLandFallback, sprites.perchLand.count >= 2 {
+            react(with: Clip(frames: Array(sprites.perchLand.dropFirst()), fps: 8, loops: false))
+        } else {
+            rest(for: Double.random(in: 2.5...5.0))
         }
     }
 
@@ -1088,6 +1157,7 @@ final class BehaviourDriver {
     func flee(from point: CGPoint, in screen: NSRect) {
         interactionTarget = nil
         cursorIsWelcome = false
+        pendingFluffOnLanding = false
         if behaviour == .perched || (behaviour == .wary && activePerch != nil) {
             startPerchTakeoff(startled: true, now: Date(), in: screen)
             return
@@ -1161,10 +1231,18 @@ final class BehaviourDriver {
             return
         }
 
-        // Occasional spontaneous cheerful chirp when happy.
+        // Occasional spontaneous cheerful chirp or happy head-bob dance when happy.
         if sim.mood == .happy, now >= nextChirpAt, Double.random(in: 0...1) < 0.20 {
             restingMicroAction = .chirping
-            startChirp(perched: false, now: now)
+            startHappyFlourish(perched: false, now: now)
+            return
+        }
+
+        // Occasional spontaneous feather fluff & shake on the floor.
+        if sim.mood != .sad, !sprites.fluff.isEmpty, now >= nextFluffAt,
+           Double.random(in: 0...1) < 0.14 {
+            restingMicroAction = .fluffing
+            playFluffClip(now: now)
             return
         }
 
@@ -1203,9 +1281,55 @@ final class BehaviourDriver {
         animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
     }
 
-    private func startChirp(perched: Bool, now: Date) {
+    private func playWakeStretch() {
+        let frames: [Sprite]
+        if sprites.stretch.count >= 4 {
+            // Hold the peak wing-and-leg stretch beat briefly before tucking back in.
+            frames = [sprites.stretch[0], sprites.stretch[1],
+                      sprites.stretch[2], sprites.stretch[2], sprites.stretch[2],
+                      sprites.stretch[3]]
+        } else {
+            frames = sprites.stretch
+        }
+        react(with: Clip(frames: frames, fps: 5.5, loops: false))
+    }
+
+    private func makeFluffClip() -> Clip {
+        let frames: [Sprite]
+        if sprites.fluff.count >= 4 {
+            // Puff up, alternate the two ruffled shake beats twice, then settle sleekly.
+            frames = [sprites.fluff[0], sprites.fluff[1], sprites.fluff[2],
+                      sprites.fluff[1], sprites.fluff[2], sprites.fluff[3]]
+        } else {
+            frames = sprites.fluff
+        }
+        return Clip(frames: frames, fps: 9.0, loops: false)
+    }
+
+    private func playFluffClip(now: Date) {
+        nextFluffAt = now.addingTimeInterval(Double.random(in: 30...65))
+        animator.play(makeFluffClip())
+        onFluff?()
+    }
+
+    private func playFluffReaction() {
+        react(with: makeFluffClip())
+        onFluff?()
+    }
+
+    private func makeHeadbobClip(cycles: Int, perched: Bool) -> Clip {
+        let rest = perched ? (sprites.perchIdle ?? sprites.idle) : sprites.idle
+        let repeated = Array(repeating: sprites.headbob, count: max(1, cycles)).flatMap { $0 }
+        return Clip(frames: repeated + [rest], fps: 10.0, loops: false)
+    }
+
+    private func startHappyFlourish(perched: Bool, now: Date) {
         nextChirpAt = now.addingTimeInterval(Double.random(in: 22...45))
-        animator.play(makeChirpClip(perched: perched))
+        if !sprites.headbob.isEmpty, Double.random(in: 0...1) < 0.55 {
+            animator.play(makeHeadbobClip(cycles: 2, perched: perched))
+        } else {
+            animator.play(makeChirpClip(perched: perched))
+        }
         onChirp?()
     }
 
@@ -1240,6 +1364,14 @@ final class BehaviourDriver {
         if distance < speed * dt {
             position = target
             self.target = nil
+            startledUntil = .distantPast
+            if pendingFluffOnLanding {
+                pendingFluffOnLanding = false
+                if !sprites.fluff.isEmpty {
+                    playFluffReaction()
+                    return
+                }
+            }
             rest(for: Double.random(in: 2...7))
             return
         }
@@ -1361,6 +1493,7 @@ final class BehaviourDriver {
         clearPerchingState()
         startledUntil = .distantPast
         interactionTarget = nil
+        pendingFluffOnLanding = false
         enter(.dragged)
     }
 
@@ -1398,6 +1531,7 @@ final class BehaviourDriver {
         let away = abs(position.x - leftEdge) > abs(position.x - rightEdge) ? leftEdge : rightEdge
         let climb = min(max(position.y + Double.random(in: 40...120), limit.y.lowerBound),
                         limit.y.upperBound)
+        pendingFluffOnLanding = true
         flyTo(CGPoint(x: away, y: climb))
     }
 
@@ -1480,7 +1614,11 @@ final class BehaviourDriver {
     /// Pleased with herself — after a game she has just finished.
     func celebrate() {
         perchBeforeDrag = nil
-        react(with: Clip(frames: sprites.petted + [sprites.idle], fps: 6, loops: false))
+        if !sprites.headbob.isEmpty {
+            react(with: makeHeadbobClip(cycles: 2, perched: false))
+        } else {
+            react(with: Clip(frames: sprites.petted + [sprites.idle], fps: 6, loops: false))
+        }
     }
 
     /// The hand that has just fed her is welcome.

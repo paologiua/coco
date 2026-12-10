@@ -7,7 +7,7 @@ import AppKit
 /// at draw time anyway.
 @MainActor
 final class ParticleField {
-    enum Kind { case zzz, heart, note, seed, confetti, refused, wary }
+    enum Kind { case zzz, heart, note, seed, confetti, refused, wary, feather }
 
     struct Particle {
         var position: CGPoint       // stage pixels, origin top-left
@@ -46,25 +46,36 @@ final class ParticleField {
 
     // MARK: - Emitting
 
-    func emit(_ kind: Kind, at point: CGPoint, drift: Double = 0) {
-        let colour: NSColor
+    private static func style(for kind: Kind, unit: Double) -> (colour: NSColor, dy: Double, lifetime: Double) {
+        let rise = -Double.random(in: 9...12) * unit
         switch kind {
-        case .zzz:      colour = NSColor(srgbRed: 0.91, green: 0.93, blue: 0.98, alpha: 1)
-        case .heart:    colour = NSColor(srgbRed: 0.357, green: 0.384, blue: 0.722, alpha: 1)
-        case .note:     colour = NSColor(srgbRed: 0.910, green: 0.812, blue: 0.247, alpha: 1)
-        case .seed:     colour = NSColor(srgbRed: 0.851, green: 0.769, blue: 0.549, alpha: 1)
-        case .confetti: colour = Self.confettiColours.randomElement()!
-        case .refused:  colour = NSColor(srgbRed: 0.86, green: 0.18, blue: 0.13, alpha: 1)
-        case .wary:     colour = NSColor(srgbRed: 0.96, green: 0.72, blue: 0.14, alpha: 1)
+        case .zzz:
+            return (NSColor(srgbRed: 0.91, green: 0.93, blue: 0.98, alpha: 1), rise, 2.2)
+        case .heart:
+            return (NSColor(srgbRed: 0.357, green: 0.384, blue: 0.722, alpha: 1), rise, 2.2)
+        case .note:
+            return (NSColor(srgbRed: 0.910, green: 0.812, blue: 0.247, alpha: 1), rise, 2.2)
+        case .seed:
+            return (NSColor(srgbRed: 0.851, green: 0.769, blue: 0.549, alpha: 1), rise, 2.2)
+        case .confetti:
+            return (confettiColours.randomElement()!, Double.random(in: 3...8) * unit, 1.6)
+        case .refused:
+            return (NSColor(srgbRed: 0.86, green: 0.18, blue: 0.13, alpha: 1), rise, 2.2)
+        case .wary:
+            return (NSColor(srgbRed: 0.96, green: 0.72, blue: 0.14, alpha: 1), rise, 1.15)
+        case .feather:
+            return (featherColours.randomElement()!, Double.random(in: 2...5) * unit, 1.7)
         }
-        // Confetti falls; everything else rises. The stage's origin is top-left, so
-        // rising means a negative dy.
+    }
+
+    func emit(_ kind: Kind, at point: CGPoint, drift: Double = 0) {
+        // Confetti and feathers fall; everything else rises. The stage's origin is top-left,
+        // so rising means a negative dy.
         // Distances are in stage points, and a point used to be half a pixel: these
         // were written when the stage was drawn at 2x, so at 1x every mark drifted half
         // as far and half as fast beside a Coco who had grown. They scale with the pip.
         let unit = Double(ParticleField.pip)
-        let dy = kind == .confetti ? Double.random(in: 3...8) * unit
-                                   : -Double.random(in: 9...12) * unit
+        let spec = Self.style(for: kind, unit: unit)
         // Scattered rather than identical: marks emitted from one point with one
         // velocity stack into a single thick mark and read as a rendering fault.
         let origin = CGPoint(x: point.x + Double.random(in: -2...2) * unit,
@@ -73,11 +84,11 @@ final class ParticleField {
                                   // Fanned sideways as they rise. Marks that go straight
                                   // up stay stacked however far apart they start.
                                   velocity: CGVector(dx: drift + Double.random(in: -7...7) * unit,
-                                                     dy: dy),
+                                                     dy: spec.dy),
                                   age: 0,
-                                  lifetime: (kind == .confetti ? 1.6 : (kind == .wary ? 1.15 : 2.2)) * Double.random(in: 0.8...1.2),
+                                  lifetime: spec.lifetime * Double.random(in: 0.8...1.2),
                                   kind: kind,
-                                  tint: colour))
+                                  tint: spec.colour))
     }
 
     /// Emit over time rather than all at once. A burst of four hearts in one frame is
@@ -144,6 +155,12 @@ final class ParticleField {
         NSColor(srgbRed: 0.929, green: 0.914, blue: 0.816, alpha: 1),
     ]
 
+    private static let featherColours = [
+        NSColor(srgbRed: 0.478, green: 0.749, blue: 0.227, alpha: 1),
+        NSColor(srgbRed: 0.910, green: 0.860, blue: 0.280, alpha: 1),
+        NSColor(srgbRed: 0.620, green: 0.840, blue: 0.310, alpha: 1),
+    ]
+
     /// Pixel matrices, drawn as squares at the panel's scale so they stay as chunky as
     /// Coco herself.
     static func matrix(for kind: Kind) -> [String] {
@@ -195,6 +212,13 @@ final class ParticleField {
                     "..#..",
                     ".....",
                     "..#.."]
+        case .feather:
+            // A tiny budgie feather drifting away after a fluff & shake.
+            return ["...##",
+                    "..###",
+                    ".###.",
+                    ".##..",
+                    "#...."]
         }
     }
 }
