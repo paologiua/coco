@@ -11,6 +11,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let monthPopup = NSPopUpButton()
     private let dayPopup = NSPopUpButton()
+    private let focusDurationPopup = NSPopUpButton()
+    private var focusDurationValues: [Int] = SavedState.focusDurationPresets
     private let loginCheck = NSButton(checkboxWithTitle: "Start Coco when I log in", target: nil, action: nil)
     private let updateModePopup = NSPopUpButton()
     private let checkUpdatesButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
@@ -22,16 +24,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Called with the new state so the app can persist it and react.
     var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
                     _ scale: Int, _ resetOnNextLaunch: Bool,
-                    _ updateMode: UpdateMode) -> Void)?
+                    _ updateMode: UpdateMode, _ focusDurationMinutes: Int) -> Void)?
     /// Called when the user clicks "Check for Updates…".
     var onCheckForUpdates: (() -> Void)?
 
     func show(month: Int?, day: Int?, launchAtLogin: Bool, scale: Int,
-              resetOnNextLaunch: Bool, updateMode: UpdateMode, version: String) {
+              resetOnNextLaunch: Bool, updateMode: UpdateMode,
+              focusDurationMinutes: Int, version: String) {
         if window == nil { build() }
         monthPopup.selectItem(at: month ?? 0)      // index 0 is "Not set"
         rebuildDays()
         if let day { dayPopup.selectItem(at: day - 1) }
+        rebuildFocusDurations(selecting: focusDurationMinutes)
         loginCheck.state = launchAtLogin ? .on : .off
         updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
         versionLabel.stringValue = "Version \(version)"
@@ -70,6 +74,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         let birthdayRow = NSStackView(views: [label("Birthday"), monthPopup, dayPopup])
         birthdayRow.spacing = 8
+
+        focusDurationPopup.target = self
+        focusDurationPopup.action = #selector(changed)
+        let focusRow = NSStackView(views: [label("Focus"), focusDurationPopup])
+        focusRow.spacing = 8
 
         loginCheck.target = self
         loginCheck.action = #selector(changed)
@@ -115,6 +124,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         resetRule.boxType = .separator
 
         content.addArrangedSubview(birthdayRow)
+        content.addArrangedSubview(focusRow)
         content.addArrangedSubview(loginCheck)
         content.addArrangedSubview(updateRule)
         content.addArrangedSubview(updatesRow)
@@ -124,7 +134,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         content.addArrangedSubview(resetCheck)
         content.addArrangedSubview(resetNote)
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 270),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305),
                               styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         window.title = "Coco"
@@ -163,6 +173,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         dayPopup.selectItem(at: min(max(previous, 0), days - 1))
     }
 
+    private func rebuildFocusDurations(selecting minutes: Int) {
+        var values = SavedState.focusDurationPresets
+        if !values.contains(minutes) {
+            values.append(minutes)
+            values.sort()
+        }
+        focusDurationValues = values
+        focusDurationPopup.removeAllItems()
+        focusDurationPopup.addItems(withTitles: values.map { "\($0) min" })
+        let idx = values.firstIndex(of: minutes) ?? 0
+        focusDurationPopup.selectItem(at: idx)
+    }
+
     @objc private func monthChanged() {
         rebuildDays()
         changed()
@@ -178,6 +201,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let isSet = month > 0 && dayPopup.indexOfSelectedItem >= 0
         let modeIndex = max(0, min(updateModePopup.indexOfSelectedItem, UpdateMode.allCases.count - 1))
         let mode = UpdateMode.allCases[modeIndex]
+        let focusIndex = max(0, min(focusDurationPopup.indexOfSelectedItem, focusDurationValues.count - 1))
+        let focusMinutes = focusDurationValues[focusIndex]
         onChange?(isSet ? month : nil,
                   isSet ? dayPopup.indexOfSelectedItem + 1 : nil,
                   loginCheck.state == .on,
@@ -185,7 +210,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                   // is nothing to multiply and nothing to choose between.
                   1,
                   resetCheck.state == .on,
-                  mode)
+                  mode,
+                  focusMinutes)
     }
 
     /// Verified to work with an ad-hoc signature — the API requires a valid signature,

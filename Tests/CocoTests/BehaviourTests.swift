@@ -1447,4 +1447,239 @@ struct BehaviourTests {
         #expect(!fellFalsely, "a prior single-edge resize must not cause a false fall when nibbling that corner")
         #expect(nibbledResizedCorner, "expected Coco to successfully nibble the newly resized right corner")
     }
+
+    // MARK: - Focus Companion
+
+    @Test func focusPerchesQuietlyOnWindowWithoutNibblingOrLeaving() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.firstLaunchDone = true
+            return state
+        }())
+        let driver = try makeDriver(sim, withPerchPreen: true, withPerchLand: true,
+                                    withPerchNibble: true, withBudgieAnims: true)
+        let window = Perch(id: 201,
+                           frame: CGRect(x: 160, y: 120, width: 580, height: 320),
+                           exposedTopSpans: [252...704],
+                           unoccludedTopSpans: [160...740],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        var chirps = 0
+        var fluffs = 0
+        var nibbles = 0
+        driver.onChirp = { chirps += 1 }
+        driver.onFluff = { fluffs += 1 }
+        driver.onNibble = { nibbles += 1 }
+
+        sim.startFocus(at: now, minutes: 25)
+        driver.beginFocus(now: now, in: screen)
+
+        var landed = false
+        var leftAfterLanding = false
+        for i in 1...1600 {
+            let t = now.addingTimeInterval(Double(i) * 0.1)
+            driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .perched { landed = true }
+            if landed && driver.behaviour != .perched {
+                leftAfterLanding = true
+                break
+            }
+        }
+
+        #expect(landed, "expected Coco to fly onto the window perch for Focus")
+        #expect(!leftAfterLanding, "Coco must stay calmly perched for the duration of Focus")
+        #expect(chirps == 0 && fluffs == 0 && nibbles == 0,
+                "expected no distracting micro-actions during Focus")
+    }
+
+    @Test func focusGetsWaryInPlaceWhenCursorApproachesWithoutFleeing() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.firstLaunchDone = true
+            return state
+        }())
+        let driver = try makeDriver(sim, withPerchLand: true)
+        let window = Perch(id: 202,
+                           frame: CGRect(x: 180, y: 120, width: 560, height: 300),
+                           exposedTopSpans: [272...704],
+                           unoccludedTopSpans: [180...740],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        var alerts = 0
+        driver.onWaryAlert = { alerts += 1 }
+
+        sim.startFocus(at: now, minutes: 25)
+        driver.beginFocus(now: now, in: screen)
+
+        var t = now
+        for _ in 0..<80 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .perched { break }
+        }
+        #expect(driver.behaviour == .perched)
+        let perchedOrigin = driver.position
+
+        // Move cursor right into personalSpace (40 pt away) and linger for 4 seconds.
+        let closeCursor = CGPoint(x: driver.bodyCentre.x + 40, y: driver.bodyCentre.y)
+        var enteredWary = false
+        var fled = false
+        for _ in 0..<80 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: closeCursor, screen: screen)
+            if driver.behaviour == .wary { enteredWary = true }
+            if driver.behaviour == .perchTakeoff || driver.behaviour == .flying {
+                fled = true
+                break
+            }
+        }
+        #expect(enteredWary, "Coco should still visibly get wary when the cursor comes close during Focus")
+        #expect(alerts >= 1, "expected a wary alert particle when startled in Focus")
+        #expect(!fled, "Coco must NOT flee or fly away from the cursor during Focus")
+        #expect(hypot(driver.position.x - perchedOrigin.x, driver.position.y - perchedOrigin.y) < 1)
+
+        // Backing the cursor away relaxes her smoothly right back onto her perch.
+        t = t.addingTimeInterval(0.05)
+        driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+        #expect(driver.behaviour == .perched)
+    }
+
+    @Test func focusSettlesInBottomCornerWhenNoWindowsAreAvailable() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.firstLaunchDone = true
+            return state
+        }())
+        let driver = try makeDriver(sim, withBudgieAnims: true)
+        driver.availablePerches = []
+        driver.moveTo(CGPoint(x: 420, y: 260))
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        sim.startFocus(at: now, minutes: 25)
+        driver.beginFocus(now: now, in: screen)
+
+        var arrivedAtCorner = false
+        var wanderedAfterCorner = false
+        let bounds = driver.originBounds(in: screen)
+        for i in 1...800 {
+            let t = now.addingTimeInterval(Double(i) * 0.1)
+            driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .resting {
+                let nearLeft = abs(driver.position.x - (bounds.x.lowerBound + 12)) <= 24
+                let nearRight = abs(driver.position.x - (bounds.x.upperBound - 12)) <= 24
+                if (nearLeft || nearRight) && abs(driver.position.y - max(screen.minY, bounds.y.lowerBound)) <= 5 {
+                    arrivedAtCorner = true
+                }
+            } else if arrivedAtCorner {
+                wanderedAfterCorner = true
+                break
+            }
+        }
+
+        #expect(arrivedAtCorner, "expected Coco to settle into a bottom corner when no perches exist")
+        #expect(!wanderedAfterCorner, "Coco should stay quietly in her corner throughout Focus")
+    }
+
+    @Test func focusResettlesWhenPerchedWindowDisappears() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.firstLaunchDone = true
+            return state
+        }())
+        let driver = try makeDriver(sim, withPerchLand: true)
+        let window = Perch(id: 203,
+                           frame: CGRect(x: 200, y: 120, width: 520, height: 300),
+                           exposedTopSpans: [292...684],
+                           unoccludedTopSpans: [200...720],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        sim.startFocus(at: now, minutes: 25)
+        driver.beginFocus(now: now, in: screen)
+
+        var t = now
+        for _ in 0..<80 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .perched { break }
+        }
+        #expect(driver.behaviour == .perched)
+
+        // Close the window underneath her: she should recover and settle calmly in a corner.
+        driver.availablePerches = []
+        let bounds = driver.originBounds(in: screen)
+        var resettledInCorner = false
+        for _ in 0..<240 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .resting {
+                let nearLeft = abs(driver.position.x - (bounds.x.lowerBound + 12)) <= 24
+                let nearRight = abs(driver.position.x - (bounds.x.upperBound - 12)) <= 24
+                if nearLeft || nearRight {
+                    resettledInCorner = true
+                    break
+                }
+            }
+        }
+        #expect(resettledInCorner, "expected Coco to re-settle into a quiet corner after her focus window closed")
+    }
+
+    @Test func focusCompletionFliesIntoViewAndCelebratesWithNotes() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.firstLaunchDone = true
+            return state
+        }())
+        let driver = try makeDriver(sim, withPerchLand: true, withBudgieAnims: true)
+        let window = Perch(id: 204,
+                           frame: CGRect(x: 160, y: 140, width: 560, height: 320),
+                           exposedTopSpans: [252...684],
+                           unoccludedTopSpans: [160...720],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        var celebrations = 0
+        driver.onFocusCelebration = { celebrations += 1 }
+
+        sim.startFocus(at: now, minutes: 1)
+        driver.beginFocus(now: now, in: screen)
+
+        var t = now
+        for _ in 0..<80 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .perched { break }
+        }
+        #expect(driver.behaviour == .perched)
+
+        // End Focus naturally and trigger the celebration flight.
+        sim.cancelFocus()
+        driver.completeFocus(now: t, in: screen)
+
+        var sawHeadbob = false
+        var returnedToResting = false
+        for _ in 0..<260 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .reacting && driver.frame.name.hasPrefix("headbob_") {
+                sawHeadbob = true
+            }
+            if celebrations > 0 && driver.behaviour == .resting {
+                returnedToResting = true
+                break
+            }
+        }
+
+        #expect(celebrations == 1, "expected onFocusCelebration to fire once on arrival")
+        #expect(sawHeadbob, "expected Coco to play her headbob celebration dance")
+        #expect(returnedToResting, "expected Coco to settle back to normal resting after celebrating")
+        #expect(abs(driver.bodyCentre.x - screen.midX) < 260,
+                "expected Coco to fly into the visible central area to signal the break")
+    }
 }

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = SettingsWindow()
     private let updater = AppUpdater()
     private var hideItem: NSMenuItem!
+    private var focusItem: NSMenuItem!
     /// The three she can be asked for. Held so the menu can grey them itself.
     private var actionItems: [NSMenuItem] = []
     /// Full strength and faded, for every menu glyph. Held because the menu turns its
@@ -247,6 +248,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.particles.sprayChips(at: self.driver.nibbleSource,
                                       facingRight: self.driver.facingRight)
         }
+        driver.onFocusCelebration = { [weak self] in
+            guard let self else { return }
+            self.particles.stagger(.note, count: 4, at: self.emissionPoint)
+        }
         panel.setFrameOrigin(driver.displayPosition)
         if hasHatched, !sim.state.hidden { panel.showEverywhere() }
     }
@@ -288,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Both rims are loaded up front, light and dark. Which one an item shows is
         // decided when the menu opens, because that is the only moment the appearance
         // is known to be current.
-        for glyph in ["feed", "play", "sleep", "hide", "show"] {
+        for glyph in ["feed", "play", "sleep", "focus", "hide", "show"] {
             for suffix in ["", "_dark"] {
                 guard let url = Bundle.main.url(forResource: "menu_\(glyph)\(suffix)",
                                                 withExtension: "png", subdirectory: "UI"),
@@ -314,6 +319,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                        action("Play", #selector(playWith), icon: "play"),
                        action("Sleep", #selector(sleepNow), icon: "sleep")]
         actionItems.forEach(menu.addItem)
+        focusItem = action("Focus \(sim.focusDurationMinutes) min",
+                           #selector(toggleFocus), icon: "focus")
+        menu.addItem(focusItem)
         menu.addItem(.separator())
         hideItem = action("Hide Coco", #selector(toggleHidden), icon: "hide")
         menu.addItem(hideItem)
@@ -322,10 +330,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Quit Coco", #selector(quit), key: "q"))
         statusItem.menu = menu
 
-        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode in
+        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode, focusMinutes in
             self?.applySettings(month: month, day: day, launchAtLogin: launchAtLogin,
                                 scale: scale, resetOnNextLaunch: reset,
-                                updateMode: updateMode)
+                                updateMode: updateMode,
+                                focusDurationMinutes: focusMinutes)
         }
         settings.onCheckForUpdates = { [weak self] in
             self?.checkForUpdates(userInitiated: true)
@@ -403,6 +412,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = live
             item.image = menuGlyph(glyph, lit: live)
         }
+        if let remaining = sim.focusRemaining(at: Date()) {
+            focusItem.title = "Stop Focus (\(formatFocusRemaining(remaining)))"
+            focusItem.isEnabled = true
+            focusItem.image = menuGlyph("focus", lit: true)
+        } else {
+            focusItem.title = "Focus \(sim.focusDurationMinutes) min"
+            focusItem.isEnabled = live
+            focusItem.image = menuGlyph("focus", lit: live)
+        }
+    }
+
+    private func formatFocusRemaining(_ seconds: TimeInterval) -> String {
+        let clamped = max(1, Int(ceil(seconds)))
+        if clamped < 60 { return "\(clamped) s" }
+        let minutes = Int(ceil(Double(clamped) / 60.0))
+        return "\(minutes) min"
     }
 
     private func describe(_ mood: Mood) -> String {
@@ -497,9 +522,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func sleepNow() {
         interaction.finish()
         guard sim.canBeAsked else { return }
-        sim.putToSleep(at: Date())
+        let now = Date()
+        sim.putToSleep(at: now)
+        driver.cancelFocus(now: now)
         particles.clear()
         showMood()
+    }
+
+    @objc private func toggleFocus() {
+        let now = Date()
+        if sim.isFocusing {
+            sim.cancelFocus()
+            driver.cancelFocus(now: now)
+            return
+        }
+        interaction.finish()
+        guard sim.canBeAsked else { return }
+        windowObserver.markDirty()
+        driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
+        sim.startFocus(at: now)
+        driver.beginFocus(now: now, in: currentScreen().visibleFrame)
     }
 
     /// A refusal is shown on Coco herself, not by grey text in a menu.
@@ -527,7 +569,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         birthdayLetter.dismissInvitation()
         birthdayLetter.close()
         sim.setHidden(!sim.state.hidden)
-        if sim.state.hidden { panel.orderOut(nil) } else { panel.showEverywhere() }
+        if sim.state.hidden {
+            driver.cancelFocus(now: Date())
+            panel.orderOut(nil)
+        } else {
+            panel.showEverywhere()
+        }
         store.save(sim.state)
     }
 
@@ -537,15 +584,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       launchAtLogin: sim.state.launchAtLogin, scale: scale,
                       resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false,
                       updateMode: sim.state.effectiveUpdateMode,
+                      focusDurationMinutes: sim.focusDurationMinutes,
                       version: updater.currentVersion.description)
     }
 
     private func applySettings(month: Int?, day: Int?, launchAtLogin: Bool,
                                scale newScale: Int, resetOnNextLaunch: Bool,
-                               updateMode: UpdateMode) {
+                               updateMode: UpdateMode, focusDurationMinutes: Int) {
         sim.setBirthday(month: month, day: day)
         sim.setLaunchAtLogin(launchAtLogin)
         sim.setResetOnNextLaunch(resetOnNextLaunch)
+        sim.setFocusDurationMinutes(focusDurationMinutes)
         let modeChanged = sim.state.effectiveUpdateMode != updateMode
         sim.setUpdateMode(updateMode)
         if modeChanged { configureUpdateSchedule() }
@@ -577,10 +626,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private var canRunBackgroundUpdate: Bool {
+        hasHatched && !isDragging && interactionKind == nil && !sim.isFocusing
+    }
+
     private func checkForUpdates(userInitiated: Bool) {
         guard !updater.isBusy else { return }
         if !userInitiated {
-            guard hasHatched, !isDragging, interactionKind == nil else { return }
+            guard canRunBackgroundUpdate else { return }
         } else {
             settings.setUpdateStatus("Checking for updates…", checking: true)
         }
@@ -601,10 +654,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     } else {
                         switch self.sim.state.effectiveUpdateMode {
                         case .automatic:
-                            guard self.hasHatched, !self.isDragging, self.interactionKind == nil else { return }
+                            guard self.canRunBackgroundUpdate else { return }
                             self.downloadAndInstall(release, userInitiated: false)
                         case .askBeforeUpdating:
-                            guard self.updater.skippedVersionThisSession != release.version else { return }
+                            guard self.canRunBackgroundUpdate,
+                                  self.updater.skippedVersionThisSession != release.version else { return }
                             self.confirmAndInstall(release)
                         case .manual:
                             break
@@ -653,6 +707,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let staged = try await self.updater.downloadAndVerify(release)
                 if userInitiated {
                     self.settings.setUpdateStatus("Installing Coco \(release.version)…", checking: true)
+                } else if !self.canRunBackgroundUpdate {
+                    try? FileManager.default.removeItem(at: staged.stagingDir)
+                    return
                 }
                 try self.updater.installAndRelaunch(stagedApp: staged.appURL,
                                                     stagingDir: staged.stagingDir) {
@@ -704,9 +761,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dt = 1 / runningHz
 
         if ticks % Int(runningHz) == 0 {
+            // Wake from an idle nap before advancing so returning right as Focus expires
+            // still delivers the break celebration.
+            updateNapFromMachineIdle()
             sim.advance(to: now)
-            // Also catches the lid being reopened while she was already running.
-                updateNapFromMachineIdle()
+            if sim.consumeFocusCompletion() {
+                interaction.finish()
+                driver.completeFocus(now: now, in: currentScreen().visibleFrame)
+            }
             showMood()
         }
         if ticks % Int(runningHz * 60) == 0 {

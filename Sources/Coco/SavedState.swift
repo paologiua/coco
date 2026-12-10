@@ -66,6 +66,21 @@ struct SavedState: Codable {
 
     var effectiveUpdateMode: UpdateMode { updateMode ?? .automatic }
 
+    /// Default duration for a Focus (Pomodoro) session, in minutes. Optional for
+    /// backwards compatibility with pre-focus state files.
+    var focusDurationMinutes: Int?
+
+    static let defaultFocusDurationMinutes = 25
+    static let focusDurationPresets = [5, 10, 15, 20, 25, 30, 45, 50, 60]
+
+    static func clampFocusDurationMinutes(_ minutes: Int) -> Int {
+        max(1, min(180, minutes))
+    }
+
+    var effectiveFocusDurationMinutes: Int {
+        Self.clampFocusDurationMinutes(focusDurationMinutes ?? Self.defaultFocusDurationMinutes)
+    }
+
     var birthday: DateComponents? {
         guard let birthdayMonth, let birthdayDay else { return nil }
         return DateComponents(month: birthdayMonth, day: birthdayDay)
@@ -87,7 +102,8 @@ struct SavedState: Codable {
                    forcedSleepUntil: nil,
                    scale: nil,
                    resetOnNextLaunch: nil,
-                   updateMode: .automatic)
+                   updateMode: .automatic,
+                   focusDurationMinutes: nil)
     }
 }
 

@@ -119,6 +119,27 @@ EYE_CROSSED = """
 ................
 ................"""
 
+# A pocket stopwatch: Coco keeping quiet company for a focus session. Same rim rule
+# as the hoop and eye, with the clock hands drawn in the outline colour so they read
+# cleanly at 16 points without eroding the outer rim.
+TIMER = """
+................
+.....######.....
+.....######.....
+...##########...
+..############..
+.######oo######.
+.######oo######.
+.######oo######.
+.######ooooo###.
+.######ooooo###.
+.##############.
+.##############.
+..############..
+...##########...
+.....######.....
+................"""
+
 # Two rims, one drawing. The near-black rim is what gives these their weight on a
 # light menu, and on a dark one it IS the background: the outermost ring of every
 # glyph vanishes and what is left reads as a different shape — the hoop lost its caps
@@ -133,6 +154,7 @@ ART = {
     "feed":  (SEED, "D9C48C"),
     "play":  (HOOP, "E8CF3F"),
     "sleep": (ZED, "8FB6D9"),
+    "focus": (TIMER, "7ABF3A"),
     "show":  (EYE, "EDE9D0"),
     "hide":  (EYE_CROSSED, "EDE9D0"),
 }

@@ -360,4 +360,115 @@ struct SimulationTests {
             .appendingPathComponent("coco-absent-\(UUID().uuidString)")
         #expect(Store(directory: dir).load(now: epoch).needs == .full)
     }
+
+    // MARK: - Focus
+
+    @Test func focusStartsTracksRemainingAndCompletesOnce() {
+        let s = hatched { $0.focusDurationMinutes = 10 }
+        #expect(!s.isFocusing)
+        #expect(s.focusDurationMinutes == 10)
+
+        s.startFocus(at: epoch)
+        #expect(s.isFocusing)
+        #expect(abs((s.focusRemaining(at: epoch) ?? 0) - 600) < 0.01)
+
+        // Advance live one minute at a time up to 9 minutes: still focusing.
+        for minute in 1...9 {
+            s.advance(to: epoch.addingTimeInterval(Double(minute) * 60))
+        }
+        #expect(s.isFocusing)
+        #expect(abs((s.focusRemaining(at: epoch.addingTimeInterval(540)) ?? 0) - 60) < 0.01)
+        #expect(!s.consumeFocusCompletion())
+
+        // Cross the 10-minute mark live: completes and notifies once.
+        s.advance(to: epoch.addingTimeInterval(600))
+        #expect(!s.isFocusing)
+        #expect(s.focusRemaining(at: epoch.addingTimeInterval(600)) == nil)
+        #expect(s.consumeFocusCompletion())
+        #expect(!s.consumeFocusCompletion())
+    }
+
+    @Test func focusSilentlyExpiresAfterClosedLidOrWhileAsleep() {
+        // Closed lid past the deadline (> notTickingAbove): expires quietly without celebrating.
+        let away = hatched()
+        away.startFocus(at: epoch, minutes: 25)
+        away.advance(to: hours(1))
+        #expect(!away.isFocusing)
+        #expect(!away.consumeFocusCompletion())
+
+        // Expiring naturally while Coco is asleep does not wake her or queue a stale celebration.
+        let sleeping = hatched { $0.needs.energy = 20.5 }
+        sleeping.startFocus(at: epoch, minutes: 5)
+        for minute in 1...5 {
+            sleeping.advance(to: epoch.addingTimeInterval(Double(minute) * 60))
+        }
+        #expect(sleeping.sleep == .deep)
+        #expect(!sleeping.isFocusing)
+        #expect(!sleeping.consumeFocusCompletion())
+    }
+
+    @Test func focusLeavesSleepAndIdleNapRulesIntact() {
+        let s = hatched { $0.needs = Needs(hunger: 80, affection: 80, energy: 21) }
+        s.startFocus(at: epoch, minutes: 25)
+
+        // Idle nap still works normally during Focus.
+        s.machineWentIdle()
+        #expect(s.sleep == .nap)
+        s.humanReturned()
+        #expect(s.sleep == .awake)
+
+        // Deep sleep still triggers naturally when energy drops below threshold.
+        for minute in 1...15 {
+            s.advance(to: epoch.addingTimeInterval(Double(minute) * 60))
+        }
+        #expect(s.sleep == .deep)
+    }
+
+    @Test func sleepHideAndCancelEndFocusWithoutCelebrating() {
+        let cancelled = hatched()
+        cancelled.startFocus(at: epoch, minutes: 25)
+        cancelled.cancelFocus()
+        #expect(!cancelled.isFocusing)
+        #expect(!cancelled.consumeFocusCompletion())
+
+        let slept = hatched()
+        slept.startFocus(at: epoch, minutes: 25)
+        slept.putToSleep(at: epoch)
+        #expect(!slept.isFocusing)
+        #expect(!slept.consumeFocusCompletion())
+
+        let hidden = hatched()
+        hidden.startFocus(at: epoch, minutes: 25)
+        hidden.setHidden(true)
+        #expect(!hidden.isFocusing)
+        #expect(!hidden.consumeFocusCompletion())
+
+        // Cannot start focus while asleep, hidden, or unhatched.
+        let egg = sim()
+        egg.startFocus(at: epoch)
+        #expect(!egg.isFocusing)
+    }
+
+    @Test func focusDurationPersistsDefaultsAndClamps() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("coco-focus-test-\(UUID().uuidString)")
+        let store = Store(directory: dir)
+
+        let fresh = SavedState.fresh(now: epoch)
+        #expect(fresh.effectiveFocusDurationMinutes == SavedState.defaultFocusDurationMinutes)
+
+        let s = hatched()
+        s.setFocusDurationMinutes(45)
+        store.save(s.state)
+        let loaded = store.load(now: epoch)
+        #expect(loaded.focusDurationMinutes == 45)
+        #expect(loaded.effectiveFocusDurationMinutes == 45)
+
+        s.setFocusDurationMinutes(0)
+        #expect(s.focusDurationMinutes == 1)
+        s.setFocusDurationMinutes(999)
+        #expect(s.focusDurationMinutes == 180)
+
+        try? FileManager.default.removeItem(at: dir)
+    }
 }

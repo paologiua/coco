@@ -18,6 +18,9 @@ enum ActionOutcome: Equatable {
 /// only when handed an explicit date — which is what makes it testable.
 final class Simulation {
     private(set) var state: SavedState
+    /// Ephemeral deadline for an active Focus session (not persisted across launches).
+    private(set) var focusUntil: Date?
+    private var focusCompletedPending = false
 
 
     /// However long Coco was left alone, at most this much decay is charged on return.
@@ -63,6 +66,8 @@ final class Simulation {
     var mood: Mood { Mood.derived(from: state.needs) }
     var sleep: SleepState { state.sleep }
     var canFeed: Bool { state.sleep == .awake && state.needs.hunger < 100 }
+    var isFocusing: Bool { focusUntil != nil }
+    var focusDurationMinutes: Int { state.effectiveFocusDurationMinutes }
 
     /// Whether she is in a position to be asked for anything at all.
     ///
@@ -116,6 +121,15 @@ final class Simulation {
         state.needs = needs
         state.lastUpdate = now
         updateSleep(now: now)
+
+        if let until = focusUntil, now >= until {
+            focusUntil = nil
+            // Only celebrate when the timer ran out live while Coco was awake on screen;
+            // a focus session left behind across a closed lid or sleep ends silently.
+            if elapsed <= Self.notTickingAbove, state.sleep == .awake {
+                focusCompletedPending = true
+            }
+        }
     }
 
     /// Charge the extra cost of being in the air, on top of the ordinary awake drain
@@ -201,6 +215,7 @@ final class Simulation {
     /// fixed long nap would make the menu item feel like it had ignored her state; a
     /// fixed short one would make it pointless when she is tired.
     func putToSleep(at now: Date) {
+        cancelFocus()
         state.sleep = .deep
         let missing = (100 - state.needs.energy) / 100
         state.forcedSleepUntil = now.addingTimeInterval(10 + missing * 290)
@@ -247,6 +262,32 @@ final class Simulation {
         state.firstLaunchDone = true
     }
 
+    // MARK: - Focus
+
+    func startFocus(at now: Date, minutes: Int? = nil) {
+        guard canBeAsked else { return }
+        let mins = SavedState.clampFocusDurationMinutes(minutes ?? focusDurationMinutes)
+        focusUntil = now.addingTimeInterval(Double(mins) * 60)
+        focusCompletedPending = false
+    }
+
+    func cancelFocus() {
+        focusUntil = nil
+        focusCompletedPending = false
+    }
+
+    func focusRemaining(at now: Date) -> TimeInterval? {
+        guard let until = focusUntil else { return nil }
+        return max(0, until.timeIntervalSince(now))
+    }
+
+    /// Returns `true` once after a live Focus session finishes naturally while awake.
+    func consumeFocusCompletion() -> Bool {
+        guard focusCompletedPending else { return false }
+        focusCompletedPending = false
+        return true
+    }
+
     // MARK: - Settings
 
     func setBirthday(month: Int?, day: Int?) {
@@ -256,7 +297,13 @@ final class Simulation {
 
     func setLaunchAtLogin(_ on: Bool) { state.launchAtLogin = on }
     func setScale(_ scale: Int) { state.scale = scale }
-    func setHidden(_ hidden: Bool) { state.hidden = hidden }
+    func setHidden(_ hidden: Bool) {
+        state.hidden = hidden
+        if hidden { cancelFocus() }
+    }
     func setResetOnNextLaunch(_ on: Bool) { state.resetOnNextLaunch = on }
     func setUpdateMode(_ mode: UpdateMode) { state.updateMode = mode }
+    func setFocusDurationMinutes(_ minutes: Int) {
+        state.focusDurationMinutes = SavedState.clampFocusDurationMinutes(minutes)
+    }
 }
