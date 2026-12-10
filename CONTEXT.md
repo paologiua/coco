@@ -13,12 +13,14 @@ A quantity that falls on its own with the passage of **real** time and is raised
 The three run on deliberately different clocks, and which clock a Need is on is the
 whole of its character:
 
-- **Hunger** — empties in **5 hours**, raised **one bar segment at a time** by feeding.
+- **Hunger** — empties in **5 hours**, raised **one bar segment at a time** by feeding
+  (+10) and in smaller bites by **Toss Berry** (+8 caught mid-air, +5 pecked off the floor).
   She picks at food all day the way a bird does; a beakful is not a meal. It is a true
   clock: it runs whether or not the app is on screen, so any absence past five hours
   finds her empty.
 - **Affection** — empties in **3 hours**, the fastest thing in the model. Raised by
-  playing (+60) and by petting (+8 a touch, up to 60 an hour). It is **not** a clock:
+  playing (+60), by **Toss Berry** (+14 mid-air catch, +5 ground peck), and by petting
+  (+8 a touch, up to 60 an hour). It is **not** a clock:
   it falls only while the app is actually on screen, because she misses you while she
   is *with* you. Charged against a shut lid it would read zero every morning whatever
   anyone did.
@@ -26,7 +28,8 @@ whole of its character:
   clock: time the app was not running is time she was not awake for, so it rests her.
   Sitting still is the cheap case — **flying costs three times as much**, charged as it
   happens, so a bird that has spent the afternoon in the air is genuinely tired. Playing
-  costs 20 outright on top of the flying the game itself makes her do.
+  costs 20 outright on top of the flying the game itself makes her do; **Toss Berry**
+  costs 4 per mid-air catch (2 per ground peck) on top of flight.
 
 Needs measure *what Coco lacks attention in*, not what she deserves. A Need at its floor changes how she looks and moves; it never changes whether she is there.
 
@@ -40,7 +43,7 @@ Mood has four levels: **Happy**, **Content**, **Meh**, **Sad**. Sad is the floor
 
 Something the human does *to* Coco that raises a Need.
 
-- **Feed**, **Play**, **Sleep** — invoked from the menubar.
+- **Feed**, **Play**, **Toss Berry**, **Sleep** — invoked from the menubar.
 - **Petting** — invoked by clicking Coco directly; the only Action reachable without the menu.
 
 An Action Coco does not currently want is **refused in character** — she turns her head

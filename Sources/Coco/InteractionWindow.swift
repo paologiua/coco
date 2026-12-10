@@ -4,13 +4,17 @@ import AppKit
 /// simulation loop is paused by a menu or another UI interaction.
 @MainActor
 final class InteractionWindow {
-    enum Kind { case food, hoop }
-    /// Points reserved above and below the hoop for its counter.
+    enum Kind { case food, hoop, seedCatch }
+    /// Points reserved above and below the hoop (and seed aim cursor) for its counter.
     static let counterPad: CGFloat = 22
+    /// Minimum panel width when showing a counter under a compact prop like `seed.png`.
+    static let counterMinWidth: CGFloat = 54
     private var panel: TargetPanel?
     private var backPanel: TargetPanel?
     private var timer: Timer?
     private var deadline = Date.distantPast
+    private var followsMouse = true
+    private var timeoutPaused = false
     var passes: Int = 0 {
         didSet {
             (panel?.contentView as? TargetView)?.passes = passes
@@ -24,7 +28,14 @@ final class InteractionWindow {
 
     func show(_ kind: Kind, seconds: Double, scale: Int) {
         finish(completed: false)
-        let name = kind == .food ? "food" : "hoop"
+        followsMouse = true
+        timeoutPaused = false
+        let name: String
+        switch kind {
+        case .food:      name = "food"
+        case .hoop:      name = "hoop"
+        case .seedCatch: name = "seed"
+        }
         let image = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "UI")
             .flatMap(NSImage.init(contentsOf:))
         // Measured from the artwork rather than written down. These were the literals
@@ -35,26 +46,32 @@ final class InteractionWindow {
         } ?? CGSize(width: 24, height: 24)
         let drawn = CGSize(width: pixels.width * CGFloat(scale),
                            height: pixels.height * CGFloat(scale))
-        // Room under the ring for the counter, added top AND bottom so the ring stays
-        // centred on the pointer. The old asset carried enough transparent padding to
-        // hold the counter by accident; this one is trimmed to the drawing, so the
-        // count landed on the ring itself.
-        let pad = kind == .hoop ? Self.counterPad : 0
-        let size = CGSize(width: drawn.width, height: drawn.height + pad * 2)
+        // Room under the ring (or tossed-seed cursor) for the counter, added top AND
+        // bottom so the prop stays centred on the pointer.
+        let hasCounter = kind == .hoop || kind == .seedCatch
+        let pad = hasCounter ? Self.counterPad : 0
+        let width = kind == .seedCatch ? max(drawn.width, Self.counterMinWidth) : drawn.width
+        let size = CGSize(width: width, height: drawn.height + pad * 2)
 
-        if kind == .food {
-            panel = makePanel(size: size,
+        switch kind {
+        case .food:
+            panel = makePanel(size: size, artWidth: drawn.width,
                               level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1),
                               kind: kind, image: image, layer: .whole,
                               receivesClicks: true, showsCounter: false)
-        } else {
+        case .seedCatch:
+            panel = makePanel(size: size, artWidth: drawn.width,
+                              level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1),
+                              kind: kind, image: image, layer: .whole,
+                              receivesClicks: true, showsCounter: true)
+        case .hoop:
             // The right arc is behind Coco; the left arc is in front. Drawing the same
             // asset in two clipped windows is what makes her travel through its depth.
-            backPanel = makePanel(size: size,
+            backPanel = makePanel(size: size, artWidth: drawn.width,
                                   level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1),
                                   kind: kind, image: image, layer: .right,
                                   receivesClicks: false, showsCounter: false)
-            panel = makePanel(size: size,
+            panel = makePanel(size: size, artWidth: drawn.width,
                               level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1),
                               kind: kind, image: image, layer: .left,
                               receivesClicks: false, showsCounter: true)
@@ -71,7 +88,7 @@ final class InteractionWindow {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func makePanel(size: CGSize, level: NSWindow.Level, kind: Kind,
+    private func makePanel(size: CGSize, artWidth: CGFloat, level: NSWindow.Level, kind: Kind,
                            image: NSImage?, layer: TargetView.Layer,
                            receivesClicks: Bool, showsCounter: Bool) -> TargetPanel {
         let panel = TargetPanel(contentRect: NSRect(origin: .zero, size: size),
@@ -85,7 +102,8 @@ final class InteractionWindow {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let view = TargetView(frame: panel.contentLayoutRect)
-        view.verticalPad = kind == .hoop ? InteractionWindow.counterPad : 0
+        view.verticalPad = (kind == .hoop || kind == .seedCatch) ? InteractionWindow.counterPad : 0
+        view.artWidth = artWidth
         view.kind = kind
         view.passes = 0
         view.image = image
@@ -97,21 +115,55 @@ final class InteractionWindow {
         return panel
     }
 
+    /// Switch between mouse-following aiming mode and programmatic projectile mode.
+    func setFollowingMouse(_ following: Bool, showsCounter: Bool) {
+        followsMouse = following
+        timeoutPaused = !following
+        panel?.ignoresMouseEvents = !following
+        if let view = panel?.contentView as? TargetView {
+            view.showsCounter = showsCounter
+            view.needsDisplay = true
+        }
+        if following, let panel {
+            positionPanels(centredOn: NSEvent.mouseLocation)
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// Move the prop panel to an explicit screen-space centre while in projectile mode.
+    func setProjectilePosition(_ centre: CGPoint) {
+        guard let panel else { return }
+        positionPanels(centredOn: centre)
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    /// Temporarily hide the prop panel without ending the interaction session.
+    func hideProjectile() {
+        panel?.orderOut(nil)
+    }
+
+    /// Extend the inactivity timeout when returning to aiming mode between tosses.
+    func refreshTimeout(seconds: Double) {
+        deadline = Date().addingTimeInterval(seconds)
+    }
+
+    private func positionPanels(centredOn centre: CGPoint) {
+        guard let panel else { return }
+        let origin = CGPoint(x: centre.x - panel.frame.width / 2,
+                             y: centre.y - panel.frame.height / 2)
+        let snapped = Self.onDevicePixels(origin, of: panel)
+        panel.setFrameOrigin(snapped)
+        backPanel?.setFrameOrigin(snapped)
+    }
+
     private func update() {
         // Poll only Escape's current state: no global keyboard monitor or permission.
         if CGEventSource.keyState(.combinedSessionState, key: 53) {
             finish(completed: false)
-        } else if Date() >= deadline {
+        } else if !timeoutPaused, Date() >= deadline {
             finish(completed: true)
-        } else {
-            let mouse = NSEvent.mouseLocation
-            if let panel {
-                let origin = CGPoint(x: mouse.x - panel.frame.width / 2,
-                                     y: mouse.y - panel.frame.height / 2)
-                let snapped = Self.onDevicePixels(origin, of: panel)
-                panel.setFrameOrigin(snapped)
-                backPanel?.setFrameOrigin(snapped)
-            }
+        } else if followsMouse {
+            positionPanels(centredOn: NSEvent.mouseLocation)
         }
     }
 
@@ -166,6 +218,9 @@ final class TargetView: NSView {
     /// Points of empty panel above and below the drawing, so the counter has somewhere
     /// to sit that is not on top of the ring.
     var verticalPad: CGFloat = 0
+    /// Drawn width of the artwork when narrower than the panel (e.g. a small seed prop
+    /// centred inside a panel widened to fit its counter).
+    var artWidth: CGFloat?
 
     /// Where the arc in front of Coco is cut from the arc behind her, rounded to a
     /// whole art pixel.
@@ -185,8 +240,10 @@ final class TargetView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.imageInterpolation = .none
         NSGraphicsContext.current?.saveGraphicsState()
-        let art = NSRect(x: bounds.minX, y: bounds.minY + verticalPad,
-                         width: bounds.width, height: bounds.height - verticalPad * 2)
+        let drawnWidth = artWidth ?? bounds.width
+        let art = NSRect(x: ((bounds.width - drawnWidth) / 2).rounded(),
+                         y: bounds.minY + verticalPad,
+                         width: drawnWidth, height: bounds.height - verticalPad * 2)
         switch layerToDraw {
         case .whole:
             break
@@ -208,7 +265,10 @@ final class TargetView: NSView {
         }
     }
 
-    var counterLabel: NSString { "\(passes) / 3" as NSString }
+    var counterLabel: NSString {
+        let total = kind == .seedCatch ? SeedCatchGame.maxSeeds : 3
+        return "\(passes) / \(total)" as NSString
+    }
 
     static let counterAttributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),

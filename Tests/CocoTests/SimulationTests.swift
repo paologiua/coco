@@ -492,4 +492,40 @@ struct SimulationTests {
         s.startFocus(at: epoch, minutes: 5)
         #expect(s.focusRemaining(at: epoch.addingTimeInterval(300)) == nil)
     }
+
+    // MARK: - Seed Catch
+
+    @Test func seedCatchRequiresAwakeAndEnoughEnergy() {
+        let tired = hatched { $0.needs.energy = 10 }
+        #expect(!tired.canPlaySeedCatch)
+
+        let asleep = hatched { $0.sleep = .deep; $0.needs.energy = 50 }
+        #expect(!asleep.canPlaySeedCatch)
+        #expect(asleep.rewardSeedCatch(caughtInAir: true) == .refused(.asleep))
+
+        let ready = hatched { $0.needs.energy = 40 }
+        #expect(ready.canPlaySeedCatch)
+    }
+
+    @Test func seedCatchRewardsAirCatchMoreThanGroundPeck() {
+        let air = hatched { $0.needs = Needs(hunger: 50, affection: 50, energy: 80) }
+        #expect(air.rewardSeedCatch(caughtInAir: true) == .done)
+        #expect(air.needs.hunger == 50 + Simulation.seedAirCatchHunger)
+        #expect(air.needs.affection == 50 + Simulation.seedAirCatchAffection)
+        #expect(air.needs.energy == 80 - Simulation.seedCatchEnergyCost)
+
+        let ground = hatched { $0.needs = Needs(hunger: 50, affection: 50, energy: 80) }
+        #expect(ground.rewardSeedCatch(caughtInAir: false) == .done)
+        #expect(ground.needs.hunger == 50 + Simulation.seedGroundPeckHunger)
+        #expect(ground.needs.affection == 50 + Simulation.seedGroundPeckAffection)
+        #expect(ground.needs.energy == 80 - Simulation.seedCatchEnergyCost * 0.5)
+        #expect(air.needs.hunger > ground.needs.hunger)
+        #expect(air.needs.affection > ground.needs.affection)
+
+        // Clamps cleanly when already full.
+        let full = hatched { $0.needs = Needs(hunger: 98, affection: 95, energy: 50) }
+        #expect(full.rewardSeedCatch(caughtInAir: true) == .done)
+        #expect(full.needs.hunger == 100)
+        #expect(full.needs.affection == 100)
+    }
 }

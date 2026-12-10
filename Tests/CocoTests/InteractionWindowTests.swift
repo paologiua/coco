@@ -56,4 +56,25 @@ struct InteractionWindowTests {
         #expect(origin.y >= 0)
         #expect(origin.y + size.height <= pad)
     }
+
+    @Test func seedCatchCounterCentresCleanlyAndAcceptsFirstClick() {
+        let pad = InteractionWindow.counterPad
+        let width = InteractionWindow.counterMinWidth
+        let view = TargetView(frame: CGRect(x: 0, y: 0, width: width, height: 36 + pad * 2))
+        view.kind = .seedCatch
+        view.verticalPad = pad
+        view.artWidth = 36
+        view.passes = 1
+
+        #expect(view.acceptsFirstMouse(for: nil))
+        #expect(view.counterLabel == "1 / 3")
+
+        let size = view.counterLabel.size(withAttributes: TargetView.counterAttributes)
+        let origin = view.counterOrigin
+        #expect(origin.x >= 0)
+        #expect(origin.x + size.width <= view.bounds.width)
+        #expect(abs(origin.x - (view.bounds.width - size.width - origin.x)) <= 1)
+        #expect(origin.y >= 0)
+        #expect(origin.y + size.height <= pad)
+    }
 }

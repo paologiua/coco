@@ -37,6 +37,8 @@ final class BehaviourDriver {
     /// Startled and on foot. Fast enough to read as alarm, slow enough to follow.
     private static let runSpeed = 105.0
     private static let flySpeed = 150.0
+    /// Agile burst speed used when darting after a tossed seed in mid-air.
+    private static let fastFlySpeed = SeedCatchGame.chaseSpeed
     /// How close the cursor may come before she startles, and — the same distance,
     /// deliberately — how near the offered food may be before she stops chasing it and
     /// waits. A click outside it does not feed her, so holding further out than this
@@ -76,6 +78,7 @@ final class BehaviourDriver {
     var isAirborne: Bool {
         behaviour == .flying || behaviour == .perchingApproach
             || behaviour == .perchTakeoff || behaviour == .falling
+            || airCatchFlourish != nil
     }
 
     /// True while Coco is still awake but running low on energy (or freshly dragged awake
@@ -96,14 +99,17 @@ final class BehaviourDriver {
     }
 
     /// What she should do with `interactionTarget`. Food is somewhere to go and then
-    /// wait beside; the hoop is a moving target she chases for as long as it is up.
-    enum InteractionStyle { case waitBeside, chase }
+    /// wait beside; the hoop is a moving target she chases; tossed seeds use an agile burst.
+    enum InteractionStyle { case waitBeside, chase, chaseFast }
 
     private var target: CGPoint?
     var interactionStyle: InteractionStyle = .waitBeside
     var interactionTarget: CGPoint? {
         didSet { if interactionTarget == nil { hasArrivedBeside = false } }
     }
+    /// True while a Seed Catch session is active and waiting for the human to toss a seed.
+    /// Keeps Coco grounded, attentive to the cursor, and unstartled by the aiming hand.
+    var isWatchingForToss = false
     /// Set once she has stopped beside the food, and the reason she then stays put.
     private var hasArrivedBeside = false
     private var sleepLanding: CGPoint?
@@ -219,10 +225,19 @@ final class BehaviourDriver {
         let targetDropDistance: Double
     }
 
+    private struct AirCatchFlourish {
+        let startPosition: CGPoint
+        let forwardDrift: Double
+        let liftHeight: Double
+        let duration: Double
+        var elapsed: Double
+    }
+
     private var perchFlight: PerchFlight?
     private var activePerch: ActivePerch?
     private var perchDeparture: PerchDeparture?
     private var perchFall: PerchFall?
+    private var airCatchFlourish: AirCatchFlourish?
     /// Saved across `beginDrag()` so a quick petting click on a perched bird returns her
     /// to her window edge instead of stranding her in mid-air.
     private var perchBeforeDrag: ActivePerch?
@@ -289,6 +304,8 @@ final class BehaviourDriver {
         let stretch: [Sprite]
         let fluff: [Sprite]
         let headbob: [Sprite]
+        /// Mid-air berry snap and happy chew frames (optional with aerial flare fallback).
+        let airCatch: [Sprite]
         /// The same poses with the party hat drawn in, keyed by the plain sprite's
         /// name. The hat is part of the art now, so nothing is positioned at runtime.
         let hatted: [String: Sprite]
@@ -312,6 +329,7 @@ final class BehaviourDriver {
              stretch: [Sprite] = [],
              fluff: [Sprite] = [],
              headbob: [Sprite] = [],
+             airCatch: [Sprite] = [],
              hatted: [String: Sprite]) {
             self.idle = idle
             self.sad = sad
@@ -332,6 +350,7 @@ final class BehaviourDriver {
             self.stretch = stretch
             self.fluff = fluff
             self.headbob = headbob
+            self.airCatch = airCatch
             self.hatted = hatted
         }
     }
@@ -460,6 +479,11 @@ final class BehaviourDriver {
         return (bounds.lowerBound + offset)...(bounds.upperBound + offset)
     }
 
+    /// Foot-anchored `position.y` when standing on the floor of `screen`.
+    func floorY(in screen: NSRect) -> Double {
+        max(Double(screen.minY), originBounds(in: screen).y.lowerBound)
+    }
+
     /// Where to actually put the window: simply where she is.
     var displayPosition: CGPoint {
         CGPoint(x: position.x.rounded(),
@@ -504,6 +528,7 @@ final class BehaviourDriver {
             perchFlight = nil
             perchDeparture = nil
             perchFall = nil
+            airCatchFlourish = nil
 
             // If she is already perched on a still-valid window edge, doze off right there!
             if let current = activePerch,
@@ -581,15 +606,19 @@ final class BehaviourDriver {
             }
         }
 
-        // Priority 4: Active user interaction (Food or Hoop).
+        // Priority 4: Active user interaction (Food, Hoop, or Seed Catch).
         if let point = interactionTarget {
             pendingFluffOnLanding = false
+            airCatchFlourish = nil
             clearPerchingState()
             let offset = CGPoint(x: bodyCentre.x - position.x, y: bodyCentre.y - position.y)
             let limit = originBounds(in: screen)
+            // Keep feet on or above the visible floor (above the Dock) even when
+            // `originBounds.y.lowerBound` dips below `screen.minY`.
+            let minY = floorY(in: screen)
             let desired = CGPoint(
                 x: min(max(point.x - offset.x, limit.x.lowerBound), limit.x.upperBound),
-                y: min(max(point.y - offset.y, limit.y.lowerBound), limit.y.upperBound))
+                y: min(max(point.y - offset.y, minY), max(minY, limit.y.upperBound)))
             if hasArrivedBeside {
                 if hypot(bodyCentre.x - cursor.x, bodyCentre.y - cursor.y) <= Self.personalSpace {
                     return
@@ -599,7 +628,8 @@ final class BehaviourDriver {
             if hypot(position.x - desired.x, position.y - desired.y) > 3 {
                 target = desired
                 if behaviour != .flying { enter(.flying) }
-                advanceTowardsTarget(dt: dt, speed: Self.flySpeed, screen: screen)
+                let speed = interactionStyle == .chaseFast ? Self.fastFlySpeed : Self.flySpeed
+                advanceTowardsTarget(dt: dt, speed: speed, screen: screen)
             } else {
                 if interactionStyle == .waitBeside { hasArrivedBeside = true }
                 stay(for: 1)
@@ -607,9 +637,23 @@ final class BehaviourDriver {
             return
         }
 
-        // Priority 5: Short reaction clip (eating, petted, celebrating, refusing).
+        // Priority 5: Short reaction clip (eating, petted, celebrating, refusing, air catch).
         if behaviour == .reacting {
+            if var flourish = airCatchFlourish {
+                flourish.elapsed += dt
+                let t = min(1.0, flourish.elapsed / flourish.duration)
+                // Snappy upward victory swoop with slight forward coast, settling near the apex.
+                let lift = sin(t * .pi * 0.72) * flourish.liftHeight
+                let drift = (1.0 - (1.0 - t) * (1.0 - t)) * flourish.forwardDrift
+                let limit = originBounds(in: screen)
+                let minY = floorY(in: screen)
+                position = CGPoint(
+                    x: min(max(flourish.startPosition.x + drift, limit.x.lowerBound), limit.x.upperBound),
+                    y: min(max(flourish.startPosition.y + lift, minY), max(minY, limit.y.upperBound)))
+                airCatchFlourish = flourish
+            }
             if animator.isFinished {
+                airCatchFlourish = nil
                 if let restore = facingBeforeReaction { facingRight = restore }
                 facingBeforeReaction = nil
                 if startPendingFocusCelebrationIfNeeded(in: screen) { return }
@@ -618,6 +662,28 @@ final class BehaviourDriver {
                 } else {
                     enter(.resting)
                 }
+            }
+            return
+        }
+
+        // Priority 5b: Attentive stance while waiting for the human to toss the next seed.
+        if isWatchingForToss {
+            pendingFluffOnLanding = false
+            clearPerchingState()
+            let limit = originBounds(in: screen)
+            let floorY = max(Double(screen.minY), limit.y.lowerBound)
+            if position.y > floorY + 6 {
+                let landing = CGPoint(x: min(max(position.x, limit.x.lowerBound), limit.x.upperBound),
+                                      y: floorY)
+                target = landing
+                if behaviour != .flying { enter(.flying) }
+                advanceTowardsTarget(dt: dt, speed: Self.flySpeed, screen: screen)
+            } else {
+                position.y = floorY
+                target = nil
+                facingRight = Double(cursor.x) >= bodyCentre.x
+                if behaviour != .resting { enter(.resting) }
+                restUntil = now.addingTimeInterval(1)
             }
             return
         }
@@ -1544,6 +1610,7 @@ final class BehaviourDriver {
     /// Off she goes, whatever she happened to be doing.
     func flee(from point: CGPoint, in screen: NSRect) {
         interactionTarget = nil
+        isWatchingForToss = false
         cursorIsWelcome = false
         pendingFluffOnLanding = false
         if behaviour == .perched || (behaviour == .wary && activePerch != nil) {
@@ -1788,6 +1855,7 @@ final class BehaviourDriver {
     private func enter(_ next: Behaviour) {
         if next != .walking { running = false }
         if next != .resting { restingMicroAction = nil }
+        if next != .reacting { airCatchFlourish = nil }
         behaviour = next
         switch next {
         case .resting:
@@ -1902,6 +1970,7 @@ final class BehaviourDriver {
         clearPerchingState()
         startledUntil = .distantPast
         interactionTarget = nil
+        isWatchingForToss = false
         pendingFluffOnLanding = false
         enter(.dragged)
     }
@@ -1952,6 +2021,7 @@ final class BehaviourDriver {
     /// A short clip that plays once and hands control back.
     func react(with clip: Clip) {
         restingMicroAction = nil
+        airCatchFlourish = nil
         behaviour = .reacting
         animator.play(clip)
     }
@@ -1965,6 +2035,37 @@ final class BehaviourDriver {
     func eat() {
         perchBeforeDrag = nil
         react(with: Clip(frames: sprites.peck, fps: 7, loops: false))
+    }
+
+    /// Triumphant mid-air catch flourish: snaps the berry with open beak on an upward
+    /// swoop, chews twice with happy squinted eyes, and glides down for the next toss.
+    func celebrateAirCatch() {
+        perchBeforeDrag = nil
+        let duration: Double
+        let frames: [Sprite]
+        if sprites.airCatch.count >= 4 {
+            duration = 0.68
+            frames = [sprites.airCatch[0], sprites.airCatch[0],
+                      sprites.airCatch[1],
+                      sprites.airCatch[2], sprites.airCatch[3],
+                      sprites.airCatch[2], sprites.airCatch[3]]
+        } else if let flare = sprites.perchLand.first, sprites.fly.count >= 4 {
+            duration = 0.48
+            frames = [flare, flare,
+                      sprites.fly[2], sprites.fly[3], sprites.fly[0],
+                      sprites.fly[2], sprites.fly[3], sprites.fly[1]]
+        } else {
+            duration = 0.48
+            frames = sprites.fly + sprites.fly
+        }
+        react(with: Clip(frames: frames,
+                         fps: Double(frames.count) / duration,
+                         loops: false))
+        airCatchFlourish = AirCatchFlourish(startPosition: position,
+                                            forwardDrift: (facingRight ? 1.0 : -1.0) * 16.0,
+                                            liftHeight: 28.0,
+                                            duration: duration,
+                                            elapsed: 0)
     }
 
     /// Being petted: eyes closing and scrunching, twice, then opening.
@@ -1998,6 +2099,7 @@ final class BehaviourDriver {
     /// she was simply clicked on a still-valid window edge).
     func settle(screen: NSRect) {
         interactionTarget = nil
+        isWatchingForToss = false
         if startPendingFocusCelebrationIfNeeded(in: screen) {
             perchBeforeDrag = nil
             return
@@ -2047,6 +2149,7 @@ final class BehaviourDriver {
     func beginFocus(now: Date, in screen: NSRect) {
         pendingFocusCelebration = false
         interactionTarget = nil
+        isWatchingForToss = false
         startledUntil = .distantPast
         pendingFluffOnLanding = false
         nextFocusMicroActionAt = now.addingTimeInterval(Double.random(in: 25...55))
@@ -2087,6 +2190,7 @@ final class BehaviourDriver {
         }
         pendingFocusCelebration = true
         interactionTarget = nil
+        isWatchingForToss = false
         startledUntil = .distantPast
         pendingFluffOnLanding = false
         if behaviour == .dragged { return }
@@ -2218,6 +2322,12 @@ final class BehaviourDriver {
         celebrate(cycles: 3)
         onFocusCelebration?()
     }
+
+    /// Orient Coco horizontally toward a screen x-coordinate (e.g. a fallen berry to peck).
+    func face(toward x: Double) { facingRight = x >= bodyCentre.x }
+
+    /// Snap Coco's feet squarely onto the visible floor before playing a grounded reaction.
+    func snapToFloor(in screen: NSRect) { position.y = floorY(in: screen) }
 
     /// The hand that has just fed her is welcome.
     func welcomeCursor() { cursorIsWelcome = true }

@@ -9,6 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// multiply — and nothing to choose between.
     private static let defaultScale = 1
     private static let awakeHz = 10.0
+    /// Higher tick rate during physics-driven mini-games (Seed Catch) so the parabolic
+    /// arc and Coco's intercept swoop move smoothly in lockstep.
+    private static let activeGameHz = 30.0
     /// Asleep she has nowhere to be, but the Zzz still have to rise smoothly, so the
     /// loop slows rather than stopping. Hidden, there is genuinely nothing to draw.
     private static let asleepHz = 4.0
@@ -53,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let interaction = InteractionWindow()
     private var interactionKind: InteractionWindow.Kind?
     private var hoopGame = HoopGame()
+    private var seedCatchGame = SeedCatchGame()
     private let windowObserver = WindowObserver()
     private var isDragging = false
     private var ticks = 0
@@ -187,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let stretch = sequence("stretch", 4) ?? []
         let fluff = sequence("fluff", 4) ?? []
         let headbob = sequence("headbob", 4) ?? []
+        let airCatch = sequence("air_catch", 4) ?? []
 
         // The hat is drawn into the art, so every frame has a hatted twin under the
         // same name. They stay optional: a frame whose twin is missing goes bare-headed
@@ -196,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             + blink + petted + walk + fly + peck + struggle
             + [perchIdle].compactMap { $0 }
             + perchBlink + perchLand + perchPreen + perchNibble + perchTakeoff + fall + wary
-            + stretch + fluff + headbob
+            + stretch + fluff + headbob + airCatch
         for frame in allFrames {
             if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
                 hatted[frame.name] = worn
@@ -209,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      perchNibble: perchNibble,
                      perchTakeoff: perchTakeoff, fall: fall, wary: wary,
                      stretch: stretch, fluff: fluff, headbob: headbob,
-                     hatted: hatted)
+                     airCatch: airCatch, hatted: hatted)
     }
 
     private var keepPosition: CGPoint?
@@ -296,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Both rims are loaded up front, light and dark. Which one an item shows is
         // decided when the menu opens, because that is the only moment the appearance
         // is known to be current.
-        for glyph in ["feed", "play", "sleep", "focus", "hide", "show"] {
+        for glyph in ["feed", "play", "seed_catch", "sleep", "focus", "hide", "show"] {
             for suffix in ["", "_dark"] {
                 guard let url = Bundle.main.url(forResource: "menu_\(glyph)\(suffix)",
                                                 withExtension: "png", subdirectory: "UI"),
@@ -320,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         actionItems = [action("Feed", #selector(feed), icon: "feed"),
                        action("Play", #selector(playWith), icon: "play"),
+                       action("Toss Berry", #selector(tossSeed), icon: "seed_catch"),
                        action("Sleep", #selector(sleepNow), icon: "sleep")]
         actionItems.forEach(menu.addItem)
         focusItem = action("Focus \(sim.focusDurationMinutes) min",
@@ -413,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // cannot react. In none of the three is there a Coco to turn her head away, so
         // the items say so instead.
         let live = sim.canBeAsked
-        for (item, glyph) in zip(actionItems, ["feed", "play", "sleep"]) {
+        for (item, glyph) in zip(actionItems, ["feed", "play", "seed_catch", "sleep"]) {
             item.isEnabled = live
             item.image = menuGlyph(glyph, lit: live)
         }
@@ -475,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func feed() { startInteraction(.food) }
     @objc private func playWith() { startInteraction(.hoop) }
+    @objc private func tossSeed() { startInteraction(.seedCatch) }
 
     private func startInteraction(_ kind: InteractionWindow.Kind) {
         interaction.finish()
@@ -484,14 +491,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if kind == .hoop, sim.needs.energy < 15 { driver.refuse(); return }
+        if kind == .seedCatch, !sim.canPlaySeedCatch { driver.refuse(); return }
         interactionKind = kind
         hoopGame = HoopGame()
+        seedCatchGame = SeedCatchGame()
+        driver.isWatchingForToss = (kind == .seedCatch)
         interaction.onClick = { [weak self] in
+            guard let self else { return }
+            if self.interactionKind == .seedCatch {
+                let screen = self.currentScreen().visibleFrame
+                if let origin = self.seedCatchGame.toss(from: NSEvent.mouseLocation,
+                                                        bird: self.driver.bodyCentre,
+                                                        in: screen) {
+                    self.interaction.setFollowingMouse(false, showsCounter: false)
+                    self.interaction.setProjectilePosition(origin)
+                }
+                return
+            }
             // Only how close the click landed is decided here. Whether she is too full
             // to eat is `feed()`'s call, and its answer is a refusal she performs — a
             // second copy of the threshold sat here, left at the old 85, and swallowed
             // every click in the last fifteen points of the bar without a sign.
-            guard let self, self.interactionKind == .food,
+            guard self.interactionKind == .food,
                   hypot(self.driver.bodyCentre.x - NSEvent.mouseLocation.x,
                         self.driver.bodyCentre.y - NSEvent.mouseLocation.y)
                         < BehaviourDriver.personalSpace else { return }
@@ -506,9 +527,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         interaction.onEnd = { [weak self] completed in
             guard let self else { return }
-            let earned = completed && self.interactionKind == .hoop && self.hoopGame.passes > 0
+            let endedKind = self.interactionKind
+            let earned = completed && endedKind == .hoop && self.hoopGame.passes > 0
             self.interactionKind = nil
-            let screen = (self.panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+            self.driver.isWatchingForToss = false
+            self.driver.interactionTarget = nil
+            self.driver.interactionStyle = .waitBeside
+            let screen = self.currentScreen().visibleFrame
             self.driver.settle(screen: screen)
             if earned {
                 self.perform(self.sim.play(), celebrateWith: .note, count: 4,
@@ -518,11 +543,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         interaction.show(kind, seconds: 20,
                          scale: kind == .hoop ? Self.hoopScale : Self.propScale)
+        if kind == .seedCatch {
+            interaction.passes = 0
+            retime(to: Self.activeGameHz)
+        }
     }
 
     private func updateInteraction(dt: Double, screen: NSRect) {
         guard let kind = interactionKind else { return }
-        guard sim.sleep == .awake, screen.contains(NSEvent.mouseLocation) else {
+        guard sim.sleep == .awake else {
+            interaction.finish()
+            return
+        }
+        if kind == .seedCatch {
+            // Unlike Food/Hoop, Toss Berry relies on its 20s inactivity timeout, Escape,
+            // and menu/drag/sleep cancellation rather than aborting if the pointer dips
+            // briefly onto the Dock or menubar between throws.
+            updateSeedCatch(dt: dt, screen: screen)
+            return
+        }
+        guard screen.contains(NSEvent.mouseLocation) else {
             interaction.finish()
             return
         }
@@ -551,6 +591,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         driver.interactionStyle = .waitBeside
         let side = driver.bodyCentre.x < mouse.x ? -1.0 : 1.0
         driver.interactionTarget = CGPoint(x: mouse.x + side * 65, y: mouse.y)
+    }
+
+    private func updateSeedCatch(dt: Double, screen: NSRect) {
+        let reach = driver.reachableCentreX(in: screen)
+        let events = seedCatchGame.step(dt: dt,
+                                        bird: driver.bodyCentre,
+                                        birdFootY: Double(driver.position.y),
+                                        floorFootY: driver.floorY(in: screen),
+                                        reach: reach,
+                                        flightAimOffset: driver.flightAimOffset,
+                                        in: screen)
+        for event in events {
+            switch event {
+            case .caughtInAir:
+                interaction.hideProjectile()
+                driver.interactionTarget = nil
+                driver.celebrateAirCatch()
+                if sim.rewardSeedCatch(caughtInAir: true) == .done {
+                    particles.emit(.heart, at: emissionPoint, drift: -14)
+                    particles.emit(.note, at: emissionPoint, drift: 14)
+                    particles.stagger(.note, count: 1, at: emissionPoint)
+                    showMood()
+                    store.save(sim.state)
+                }
+            case .landedOnFloor:
+                break
+            case .startedPecking(let seedX):
+                driver.interactionTarget = nil
+                driver.snapToFloor(in: screen)
+                driver.face(toward: seedX)
+                driver.eat()
+            case .consumedOnGround:
+                interaction.hideProjectile()
+                if sim.rewardSeedCatch(caughtInAir: false) == .done {
+                    particles.stagger(.seed, count: 3, at: emissionPoint)
+                    showMood()
+                    store.save(sim.state)
+                }
+            case .readyForNextAim:
+                interaction.passes = seedCatchGame.seedsResolved
+                interaction.setFollowingMouse(true, showsCounter: true)
+                interaction.refreshTimeout(seconds: 20)
+            case .sessionFinished:
+                interaction.passes = seedCatchGame.seedsResolved
+                interaction.finish(completed: true)
+                return
+            }
+        }
+
+        if let seedPos = seedCatchGame.visibleSeedPosition {
+            interaction.setProjectilePosition(seedPos)
+        }
+        if let target = seedCatchGame.aimTarget(bird: driver.bodyCentre,
+                                                reach: reach,
+                                                flightAimOffset: driver.flightAimOffset,
+                                                in: screen) {
+            if case .inFlight = seedCatchGame.phase {
+                driver.interactionStyle = .chaseFast
+            } else {
+                driver.interactionStyle = .chase
+            }
+            driver.interactionTarget = target
+        } else {
+            driver.interactionTarget = nil
+        }
     }
 
     @objc private func sleepNow() {
@@ -851,7 +956,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if origin != panel.frame.origin { panel.setFrameOrigin(origin) }
 
         updateClickThrough()
-        retime(to: driver.behaviour == .sleeping ? Self.asleepHz : Self.awakeHz)
+        let targetHz = driver.behaviour == .sleeping
+            ? Self.asleepHz
+            : (interactionKind == .seedCatch ? Self.activeGameHz : Self.awakeHz)
+        retime(to: targetHz)
     }
 
     /// Screen currently containing Coco's drawn body (supports multi-monitor and negative

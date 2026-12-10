@@ -140,6 +140,26 @@ TIMER = """
 .....######.....
 ................"""
 
+# A plump coral-red berry with a tilted green leaf on top: full centered silhouette
+# with its own distinct colour in the menu, visually paired with Seed Catch.
+BERRY = """
+................
+........gggg....
+......ggggggg...
+.....ggggggg....
+...##ooooooo#...
+..############..
+..##hh########..
+..##h#########..
+..############..
+..############..
+..############..
+...##########...
+....########....
+.....######.....
+......####......
+................"""
+
 # Two rims, one drawing. The near-black rim is what gives these their weight on a
 # light menu, and on a dark one it IS the background: the outermost ring of every
 # glyph vanishes and what is left reads as a different shape — the hoop lost its caps
@@ -151,16 +171,19 @@ OUTLINE_DARK = "5A6B4E"
 N = 16
 
 ART = {
-    "feed":  (SEED, "D9C48C"),
-    "play":  (HOOP, "E8CF3F"),
-    "sleep": (ZED, "8FB6D9"),
-    "focus": (TIMER, "7ABF3A"),
-    "show":  (EYE, "EDE9D0"),
-    "hide":  (EYE_CROSSED, "EDE9D0"),
+    "feed":       (SEED, "D9C48C"),
+    "play":       (HOOP, "E8CF3F"),
+    "seed_catch": (BERRY, "E0524C"),
+    "sleep":      (ZED, "8FB6D9"),
+    "focus":      (TIMER, "7ABF3A"),
+    "show":       (EYE, "EDE9D0"),
+    "hide":       (EYE_CROSSED, "EDE9D0"),
 }
 # The stroke through the hidden eye. The red the refused mark uses, so "not now" looks
 # the same wherever it appears.
 STRIKE = "DB2E21"
+LEAF = "7ABF3A"
+BERRY_SHINE = "F8C0BA"
 
 
 def rgb(h):
@@ -179,9 +202,10 @@ def draw(name, art, fill, outline, suffix):
             if cell is None:
                 rows.append(f"{x},{y}: (0,0,0,0)")
                 continue
-            # Rim = any lit pixel with an empty orthogonal neighbour. The strike is its
-            # own shape and is rimmed against the eye as well as against the ground,
-            # which is what keeps it legible where it crosses.
+            # Rim = any lit pixel with an empty orthogonal neighbour. The strike `*` is
+            # rimmed as its own shape where it crosses the eye; other multi-colour marks
+            # (like the berry's leaf `g`) share the outer silhouette and use explicit `o`
+            # pixels for crisp 1px interior seams instead of double-thick borders.
             same = {(x, y) for (x, y), c in cells.items()
                     if (c == "*") == (cell == "*")}
             rim = any((x + dx, y + dy) not in same
@@ -190,6 +214,10 @@ def draw(name, art, fill, outline, suffix):
                 colour = outline
             elif cell == "*":
                 colour = outline if rim else STRIKE
+            elif cell == "g":
+                colour = outline if rim else LEAF
+            elif cell == "h":
+                colour = outline if rim else BERRY_SHINE
             else:
                 colour = outline if rim else fill
             r, g, b = rgb(colour)

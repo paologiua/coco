@@ -62,10 +62,17 @@ final class Simulation {
         state.pettingWindowSeconds ?? Self.pettingWindowRange.upperBound
     }
 
+    static let seedAirCatchHunger = 8.0
+    static let seedAirCatchAffection = 14.0
+    static let seedGroundPeckHunger = 5.0
+    static let seedGroundPeckAffection = 5.0
+    static let seedCatchEnergyCost = 4.0
+
     var needs: Needs { state.needs }
     var mood: Mood { Mood.derived(from: state.needs) }
     var sleep: SleepState { state.sleep }
     var canFeed: Bool { state.sleep == .awake && state.needs.hunger < 100 }
+    var canPlaySeedCatch: Bool { state.sleep == .awake && state.needs.energy >= 15 }
     var isFocusing: Bool { focusUntil != nil }
     var focusDurationMinutes: Int { state.effectiveFocusDurationMinutes }
 
@@ -203,6 +210,23 @@ final class Simulation {
         // The flying she does chasing the hoop is charged separately, as it happens;
         // this is the effort of the game itself.
         state.needs.energy -= 20
+        state.needs.clampAll()
+        return .done
+    }
+
+    /// Reward for resolving one tossed seed: a mid-air catch earns more Hunger and
+    /// Affection than pecking a fallen seed off the floor.
+    func rewardSeedCatch(caughtInAir: Bool) -> ActionOutcome {
+        if state.sleep != .awake { return .refused(.asleep) }
+        if caughtInAir {
+            state.needs.hunger += Self.seedAirCatchHunger
+            state.needs.affection += Self.seedAirCatchAffection
+            state.needs.energy -= Self.seedCatchEnergyCost
+        } else {
+            state.needs.hunger += Self.seedGroundPeckHunger
+            state.needs.affection += Self.seedGroundPeckAffection
+            state.needs.energy -= Self.seedCatchEnergyCost * 0.5
+        }
         state.needs.clampAll()
         return .done
     }

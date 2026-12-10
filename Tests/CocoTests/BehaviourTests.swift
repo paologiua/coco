@@ -34,7 +34,8 @@ struct BehaviourTests {
     func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false,
                     withPerchLand: Bool = false,
                     withPerchNibble: Bool = false,
-                    withBudgieAnims: Bool = false) throws -> BehaviourDriver {
+                    withBudgieAnims: Bool = false,
+                    withAirCatch: Bool = false) throws -> BehaviourDriver {
         func many(_ stem: String, _ count: Int) throws -> [Sprite] {
             try (0..<count).map { try fixture("\(stem)_\($0)") }
         }
@@ -55,6 +56,7 @@ struct BehaviourTests {
                                            stretch: withBudgieAnims ? try many("stretch", 4) : [],
                                            fluff: withBudgieAnims ? try many("fluff", 4) : [],
                                            headbob: withBudgieAnims ? try many("headbob", 4) : [],
+                                           airCatch: withAirCatch ? try many("air_catch", 4) : [],
                                            hatted: [:])
         return BehaviourDriver(sim: sim, sprites: set,
                                canvasSize: CGSize(width: Double(Canvas.width),
@@ -1687,5 +1689,281 @@ struct BehaviourTests {
         #expect(returnedToResting, "expected Coco to settle back to normal resting after celebrating")
         #expect(abs(driver.bodyCentre.x - screen.midX) < 260,
                 "expected Coco to fly into the visible central area to signal the break")
+    }
+
+    @Test func watchingForTossKeepsCocoGroundedFacingCursorWithoutFleeing() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim)
+        driver.isWatchingForToss = true
+
+        // Start airborne (y = 400): she should glide smoothly down to the floor.
+        var t = now
+        let nearCursor = CGPoint(x: driver.bodyCentre.x + 40, y: 40)
+        for _ in 0..<120 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: nearCursor, screen: screen)
+        }
+        #expect(driver.behaviour == .resting, "expected Coco to land and wait attentively")
+        #expect(abs(driver.position.y - driver.floorY(in: screen)) <= 1)
+        #expect(driver.facingRight, "expected Coco to face the cursor on her right")
+
+        // Moving the cursor close on the left must turn her head without startling or fleeing.
+        let leftCursor = CGPoint(x: driver.bodyCentre.x - 45, y: 40)
+        for _ in 0..<30 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: leftCursor, screen: screen)
+        }
+        #expect(driver.behaviour == .resting)
+        #expect(!driver.facingRight)
+    }
+
+    @Test func driverInterceptsHighTossedSeedInMidAir() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim)
+        driver.moveTo(CGPoint(x: 250, y: screen.minY))
+        driver.isWatchingForToss = true
+
+        var game = SeedCatchGame()
+        _ = game.toss(from: CGPoint(x: 520, y: 420), bird: driver.bodyCentre, in: screen)
+
+        var caught = false
+        var t = now
+        let reach = driver.reachableCentreX(in: screen)
+        for _ in 0..<180 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            let events = game.step(dt: 1.0 / 30.0,
+                                   bird: driver.bodyCentre,
+                                   birdFootY: Double(driver.position.y),
+                                   floorFootY: driver.floorY(in: screen),
+                                   reach: reach,
+                                   flightAimOffset: driver.flightAimOffset,
+                                   in: screen)
+            if events.contains(.caughtInAir) {
+                caught = true
+                break
+            }
+            driver.interactionStyle = .chaseFast
+            driver.interactionTarget = game.aimTarget(bird: driver.bodyCentre,
+                                                      reach: reach,
+                                                      flightAimOffset: driver.flightAimOffset,
+                                                      in: screen)
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+        }
+        #expect(caught, "expected Coco to take off and intercept a mid-screen tossed seed in mid-air")
+    }
+
+    @Test func driverLandsBesideFallenSeedAndPecksIt() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim)
+        driver.moveTo(CGPoint(x: 40, y: screen.minY))
+        driver.isWatchingForToss = true
+
+        // Low and far away so the seed lands before Coco can catch it in the air.
+        var game = SeedCatchGame()
+        _ = game.toss(from: CGPoint(x: 860, y: 40), bird: driver.bodyCentre, in: screen)
+
+        var landed = false
+        var startedPecking = false
+        var sawPeckFrame = false
+        var consumed = false
+        var readyForNext = false
+        var t = now
+        let reach = driver.reachableCentreX(in: screen)
+
+        for _ in 0..<360 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            let events = game.step(dt: 1.0 / 30.0,
+                                   bird: driver.bodyCentre,
+                                   birdFootY: Double(driver.position.y),
+                                   floorFootY: driver.floorY(in: screen),
+                                   reach: reach,
+                                   flightAimOffset: driver.flightAimOffset,
+                                   in: screen)
+            for event in events {
+                switch event {
+                case .landedOnFloor:
+                    landed = true
+                case .startedPecking(let seedX):
+                    startedPecking = true
+                    driver.interactionTarget = nil
+                    driver.face(toward: seedX)
+                    driver.eat()
+                case .consumedOnGround:
+                    consumed = true
+                case .readyForNextAim:
+                    readyForNext = true
+                case .caughtInAir, .sessionFinished:
+                    break
+                }
+            }
+            if readyForNext { break }
+            if let target = game.aimTarget(bird: driver.bodyCentre,
+                                           reach: reach,
+                                           flightAimOffset: driver.flightAimOffset,
+                                           in: screen) {
+                if case .inFlight = game.phase {
+                    driver.interactionStyle = .chaseFast
+                } else {
+                    driver.interactionStyle = .chase
+                }
+                driver.interactionTarget = target
+            } else {
+                driver.interactionTarget = nil
+            }
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .reacting && driver.frame.name.hasPrefix("peck_") {
+                sawPeckFrame = true
+            }
+        }
+
+        #expect(landed, "expected far low seed to hit the floor")
+        #expect(startedPecking, "expected Coco to land beside the fallen seed and begin pecking")
+        #expect(sawPeckFrame, "expected Coco to play the peck animation")
+        #expect(consumed, "expected the fallen seed to be consumed mid-peck")
+        #expect(readyForNext, "expected the game to re-arm for the next toss")
+        #expect(game.groundPecks == 1)
+    }
+
+    /// Regression test: real 208x168 sprites produce `originBounds.y.lowerBound < screen.minY`
+    /// (`screen.minY - 34` for `idle.png`), which used to let `interactionTarget` pull Coco's
+    /// feet below the Dock when chasing or landing beside a fallen berry.
+    @Test func fallenBerryNeverPullsCocoBelowTheDock() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let dockScreen = CGRect(x: 0, y: 80, width: 1000, height: 720)
+        // Build a 1x 208x168 image matching real `idle.png` (opaque rows 60...141 from top).
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = try #require(CGContext(data: nil,
+                                         width: Canvas.width,
+                                         height: Canvas.height,
+                                         bitsPerComponent: 8,
+                                         bytesPerRow: Canvas.width * 4,
+                                         space: cs,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+        // CGContext y=0 is bottom: rows 60...141 from top correspond to y=26..<108 from bottom.
+        ctx.fill(CGRect(x: 51, y: 26, width: 105, height: 82))
+        let cg = try #require(ctx.makeImage())
+        let img = NSImage(cgImage: cg, size: Canvas.size)
+        let realSized = try #require(Sprite(name: "idle", source: img))
+        let set = BehaviourDriver.SpriteSet(idle: realSized, sad: realSized,
+                                           blink: [realSized, realSized, realSized, realSized],
+                                           petted: [realSized, realSized, realSized, realSized],
+                                           walk: [realSized, realSized, realSized, realSized],
+                                           fly: [realSized, realSized, realSized, realSized],
+                                           peck: Array(repeating: realSized, count: 8),
+                                           struggle: Array(repeating: realSized, count: 8),
+                                           hatted: [:])
+        let driver = BehaviourDriver(sim: sim, sprites: set,
+                                     canvasSize: CGSize(width: Double(Canvas.width),
+                                                        height: Double(Canvas.stageHeight)),
+                                     scale: 1,
+                                     start: CGPoint(x: 100, y: dockScreen.minY))
+        #expect(driver.originBounds(in: dockScreen).y.lowerBound < dockScreen.minY)
+
+        driver.isWatchingForToss = true
+        var game = SeedCatchGame()
+        _ = game.toss(from: CGPoint(x: 820, y: dockScreen.minY + 35),
+                      bird: driver.bodyCentre, in: dockScreen)
+
+        var minFootY = Double.infinity
+        var startedPecking = false
+        var t = now
+        let reach = driver.reachableCentreX(in: dockScreen)
+        for _ in 0..<260 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            let events = game.step(dt: 1.0 / 30.0,
+                                   bird: driver.bodyCentre,
+                                   birdFootY: Double(driver.position.y),
+                                   floorFootY: driver.floorY(in: dockScreen),
+                                   reach: reach,
+                                   flightAimOffset: driver.flightAimOffset,
+                                   in: dockScreen)
+            if events.contains(where: { if case .startedPecking = $0 { return true }; return false }) {
+                startedPecking = true
+                driver.interactionTarget = nil
+                driver.eat()
+                break
+            }
+            driver.interactionStyle = .chaseFast
+            driver.interactionTarget = game.aimTarget(bird: driver.bodyCentre,
+                                                      reach: reach,
+                                                      flightAimOffset: driver.flightAimOffset,
+                                                      in: dockScreen)
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: dockScreen)
+            minFootY = min(minFootY, Double(driver.position.y))
+        }
+
+        #expect(startedPecking)
+        #expect(minFootY >= Double(dockScreen.minY) - 0.01,
+                "Coco dipped below the Dock: minFootY=\(minFootY), dockTop=\(dockScreen.minY)")
+    }
+
+    @Test func celebrateAirCatchFlaresWingsSwoopsUpAndThenGlidesDown() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withAirCatch: true)
+        driver.moveTo(CGPoint(x: 400, y: 320))
+        driver.isWatchingForToss = true
+
+        let startY = Double(driver.position.y)
+        driver.celebrateAirCatch()
+        #expect(driver.behaviour == .reacting)
+        #expect(driver.isAirborne)
+        #expect(driver.frame.name == "air_catch_0")
+
+        var peakY = startY
+        var sawChewFrames = Set<String>()
+        var finishedReaction = false
+        var t = now
+        for _ in 0..<45 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: CGPoint(x: 600, y: 200), screen: screen)
+            peakY = max(peakY, Double(driver.position.y))
+            if driver.behaviour == .reacting, driver.frame.name.hasPrefix("air_catch_") {
+                sawChewFrames.insert(driver.frame.name)
+            }
+            if driver.behaviour != .reacting {
+                finishedReaction = true
+                break
+            }
+        }
+
+        #expect(peakY > startY + 20, "expected an upward victory swoop on mid-air catch")
+        #expect(sawChewFrames.contains("air_catch_1") && sawChewFrames.contains("air_catch_2")
+                && sawChewFrames.contains("air_catch_3"),
+                "expected mid-air snap and chew frames to play, saw \(sawChewFrames)")
+        #expect(finishedReaction, "expected air catch flourish to finish cleanly")
+    }
+
+    @Test func reactionsAndCancellationClearAirCatchFlourishAndSnapToFloorWorks() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withAirCatch: true)
+        driver.moveTo(CGPoint(x: 400, y: 320))
+        driver.isWatchingForToss = true
+        driver.celebrateAirCatch()
+        #expect(driver.isAirborne)
+
+        // Starting a different reaction must immediately cancel the upward air-catch swoop.
+        let posBeforeRefuse = driver.position
+        driver.refuse()
+        #expect(!driver.isAirborne)
+        var t = now
+        for _ in 0..<10 {
+            t = t.addingTimeInterval(1.0 / 30.0)
+            driver.tick(dt: 1.0 / 30.0, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+        }
+        #expect(driver.position == posBeforeRefuse,
+                "a subsequent reaction must not inherit the air-catch upward swoop")
+
+        // `snapToFloor` puts feet squarely on `floorY` before pecking.
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen) + 8))
+        driver.snapToFloor(in: screen)
+        #expect(Double(driver.position.y) == driver.floorY(in: screen))
+
+        // `beginDrag` and `settle` clear `isWatchingForToss`.
+        driver.beginDrag()
+        #expect(!driver.isWatchingForToss)
+        driver.isWatchingForToss = true
+        driver.settle(screen: screen)
+        #expect(!driver.isWatchingForToss)
     }
 }
