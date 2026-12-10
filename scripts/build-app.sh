@@ -4,7 +4,6 @@ set -euo pipefail
 
 APP_NAME="Coco"
 BUNDLE_ID="com.paologiua.coco"
-VERSION="${COCO_VERSION:-1.0.0}"
 BUILD="${COCO_BUILD:-1}"
 SDK_PATH="$(xcrun --show-sdk-path --sdk macosx)"
 
@@ -21,6 +20,37 @@ done
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$ROOT/dist/$APP_NAME.app"
+
+if [ -n "${COCO_VERSION:-}" ]; then
+  VERSION="$COCO_VERSION"
+else
+  # Pick the highest stable semantic tag (`vX.Y` or `vX.Y.Z`, matching `AppVersion` in
+  # AppUpdater.swift and skipping any pre-release tags like `-rc1`).
+  LATEST_TAG=""
+  while IFS= read -r tag; do
+    if [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
+      LATEST_TAG="$tag"
+      MAJOR="${BASH_REMATCH[1]}"
+      MINOR="${BASH_REMATCH[2]}"
+      PATCH="${BASH_REMATCH[4]:-0}"
+      break
+    fi
+  done < <(git tag -l 'v[0-9]*' --sort=-v:refname 2>/dev/null || true)
+
+  if [ -n "$LATEST_TAG" ]; then
+    if [ "$(git rev-parse HEAD 2>/dev/null)" = "$(git rev-parse "${LATEST_TAG}^{commit}" 2>/dev/null)" ] \
+       && [ -z "$(git status --porcelain 2>/dev/null)" ]; then
+      VERSION="${MAJOR}.${MINOR}.${PATCH}"
+    else
+      # Local build ahead of the latest published tag: bump patch so AppUpdater
+      # never silently downgrades /Applications/Coco.app back to the older release.
+      VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+    fi
+  else
+    VERSION="1.0.0"
+  fi
+fi
+echo "version: $VERSION"
 
 # 0. Use the installed macOS 26+ SDK.
 [ -d "$SDK_PATH" ] || { echo "FATAL: macOS SDK missing at $SDK_PATH"; exit 1; }
