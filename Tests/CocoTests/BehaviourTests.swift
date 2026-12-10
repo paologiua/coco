@@ -31,7 +31,7 @@ struct BehaviourTests {
         return try #require(Sprite(name: name, source: image))
     }
 
-    func makeDriver(_ sim: Simulation) throws -> BehaviourDriver {
+    func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false) throws -> BehaviourDriver {
         func many(_ stem: String, _ count: Int) throws -> [Sprite] {
             try (0..<count).map { try fixture("\(stem)_\($0)") }
         }
@@ -46,6 +46,7 @@ struct BehaviourTests {
                                            },
                                            peck: try many("peck", 8),
                                            struggle: try many("struggle", 8),
+                                           perchPreen: withPerchPreen ? try many("perch_preen", 4) : [],
                                            hatted: [:])
         return BehaviourDriver(sim: sim, sprites: set,
                                canvasSize: CGSize(width: Double(Canvas.width),
@@ -521,5 +522,136 @@ struct BehaviourTests {
         let rect = Hatching.drawnRect(of: blank, inPanelAt: CGPoint(x: 700, y: 60))
         #expect(rect.origin == CGPoint(x: 700, y: 60))
         #expect(rect.size == CGSize(width: 0, height: 0))
+    }
+
+    // MARK: - Expressive micro-behaviours
+
+    @Test func drowsyBreathingHoldsEyesClosedLongerThanNormalBreathing() throws {
+        let idle = try fixture("idle")
+        let blink = try (0..<4).map { try fixture("blink_\($0)") }
+
+        let normal = Clip.breathing(idle, blink: blink, seconds: 4, fps: 10)
+        let drowsy = Clip.drowsyBreathing(idle, blink: blink, seconds: 3.2, fps: 8)
+
+        let normalShutDuration = Double(normal.frames.filter { $0.name == "blink_2" }.count) / normal.fps
+        let drowsyShutDuration = Double(drowsy.frames.filter { $0.name == "blink_2" }.count) / drowsy.fps
+
+        #expect(drowsyShutDuration >= 0.8)
+        #expect(drowsyShutDuration > normalShutDuration * 5)
+    }
+
+    @Test func drowsyCocoShowsHeavyBlinksAndEmitsSporadicZzz() throws {
+        var state = SavedState.fresh(now: now)
+        state.needs.energy = 25
+        let sim = Simulation(state: state)
+        let driver = try makeDriver(sim)
+
+        #expect(driver.isDrowsy)
+
+        var drowsyZzzCount = 0
+        driver.onDrowsyZzz = { drowsyZzzCount += 1 }
+
+        var consecutiveClosed = 0
+        var maxConsecutiveClosed = 0
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        for i in 0..<250 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                        cursor: farCursor, screen: screen)
+            if driver.frame.name == "blink_2" {
+                consecutiveClosed += 1
+                maxConsecutiveClosed = max(maxConsecutiveClosed, consecutiveClosed)
+            } else {
+                consecutiveClosed = 0
+            }
+        }
+
+        #expect(maxConsecutiveClosed >= 6,
+                "expected heavy closed-eye hold while drowsy, saw max \(maxConsecutiveClosed) ticks")
+        #expect(drowsyZzzCount >= 1, "expected sporadic pre-sleep Zzz while drowsy")
+    }
+
+    @Test func groundPreeningPlaysOnFloorAndInterruptsOnCursorApproach() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchPreen: true)
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        var sawGroundPreen = false
+        var returnedToIdleAfterPreen = false
+
+        for i in 0..<1800 {
+            let t = now.addingTimeInterval(Double(i) * 0.1)
+            driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .resting && driver.frame.name.hasPrefix("perch_preen") {
+                sawGroundPreen = true
+            } else if sawGroundPreen && driver.behaviour == .resting && driver.frame.name == "idle" {
+                returnedToIdleAfterPreen = true
+                break
+            }
+        }
+
+        #expect(sawGroundPreen, "expected Coco to preen on the floor while resting")
+        #expect(returnedToIdleAfterPreen, "expected Coco to return to idle after ground preening")
+
+        // Verify cursor proximity still interrupts ground preening immediately.
+        var interrupted = false
+        for i in 0..<1800 {
+            let t = now.addingTimeInterval(300 + Double(i) * 0.1)
+            driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .resting && driver.frame.name.hasPrefix("perch_preen") {
+                driver.tick(dt: 0.1, now: t.addingTimeInterval(0.1),
+                            cursor: driver.bodyCentre, screen: screen)
+                interrupted = driver.behaviour == .flying || driver.behaviour == .walking
+                break
+            }
+        }
+        #expect(interrupted, "ground preening should be interruptible by a close cursor")
+    }
+
+    @Test func happyCocoChirpsSpontaneouslyAndSadOrDrowsyCocoDoesNot() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        // Happy, rested Coco chirps spontaneously and shows a joyful reaction frame.
+        let happySim = Simulation(state: .fresh(now: now))
+        let happyDriver = try makeDriver(happySim)
+        var happyChirps = 0
+        var sawChirpFrame = false
+        happyDriver.onChirp = { happyChirps += 1 }
+        for i in 0..<1800 {
+            happyDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                             cursor: farCursor, screen: screen)
+            if happyDriver.behaviour == .resting && happyDriver.frame.name.hasPrefix("petted") {
+                sawChirpFrame = true
+            }
+            if happyChirps >= 1 && sawChirpFrame { break }
+        }
+        #expect(happyChirps >= 1, "expected happy Coco to chirp spontaneously")
+        #expect(sawChirpFrame, "expected chirp clip frames during spontaneous chirp")
+
+        // Sad Coco never chirps spontaneously.
+        var sadState = SavedState.fresh(now: now)
+        sadState.needs.affection = 10
+        let sadSim = Simulation(state: sadState)
+        let sadDriver = try makeDriver(sadSim)
+        var sadChirps = 0
+        sadDriver.onChirp = { sadChirps += 1 }
+        for i in 0..<600 {
+            sadDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                           cursor: farCursor, screen: screen)
+        }
+        #expect(sadChirps == 0)
+
+        // Drowsy Coco never chirps spontaneously even when happy.
+        var drowsyState = SavedState.fresh(now: now)
+        drowsyState.needs.energy = 24
+        let drowsySim = Simulation(state: drowsyState)
+        let drowsyDriver = try makeDriver(drowsySim)
+        var drowsyChirps = 0
+        drowsyDriver.onChirp = { drowsyChirps += 1 }
+        for i in 0..<600 {
+            drowsyDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                              cursor: farCursor, screen: screen)
+        }
+        #expect(drowsyChirps == 0)
     }
 }

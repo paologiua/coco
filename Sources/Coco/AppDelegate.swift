@@ -223,6 +223,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             self.particles.emit(.wary, at: self.emissionPoint)
         }
+        driver.onChirp = { [weak self] in
+            guard let self else { return }
+            self.particles.stagger(.note, count: Int.random(in: 1...2), at: self.emissionPoint)
+        }
+        driver.onDrowsyZzz = { [weak self] in
+            guard let self else { return }
+            self.particles.emit(.zzz, at: self.emissionPoint, drift: Double(ParticleField.pip))
+        }
         panel.setFrameOrigin(driver.displayPosition)
         if hasHatched, !sim.state.hidden { panel.showEverywhere() }
     }

@@ -40,6 +40,9 @@ final class BehaviourDriver {
     static let waryDistance = 210.0
     /// Hysteresis threshold so backing the cursor away calmly relaxes her without flickering.
     static let waryCalmDistance = 225.0
+    /// Energy threshold below which awake Coco shows pre-sleep drowsiness (heavy blinks,
+    /// sporadic Zzz, calmer wandering) before Deep Sleep triggers at `Simulation.deepSleepBelow`.
+    static let drowsyBelow = 30.0
     /// A bird that crosses the text you are typing gets the app closed on day two, so
     /// she keeps to the outer thirds of the screen unless dropped elsewhere.
     private static let edgeBias = 0.72
@@ -62,6 +65,12 @@ final class BehaviourDriver {
     var isAirborne: Bool {
         behaviour == .flying || behaviour == .perchingApproach
             || behaviour == .perchTakeoff || behaviour == .falling
+    }
+
+    /// True while Coco is still awake but running low on energy (or freshly dragged awake
+    /// from sleep), signalling heavy blinks and occasional pre-sleep Zzz marks.
+    var isDrowsy: Bool {
+        sim.sleep == .awake && sim.needs.energy < Self.drowsyBelow
     }
 
     /// True while window geometry should be monitored closely (~4 Hz) so Coco reacts
@@ -98,6 +107,19 @@ final class BehaviourDriver {
     /// The mood the resting clip was built for. Mood changes while she is already
     /// resting have to be picked up, or she keeps the face she had when she sat down.
     private var restingMood: Mood?
+    /// Whether the current resting/perched idle clip was built for drowsiness.
+    private var restingDrowsy: Bool?
+
+    private enum IdleMicroAction {
+        case preening
+        case chirping
+    }
+
+    /// Short autonomous flourish played while resting on the floor (interruptible by cursor).
+    private var restingMicroAction: IdleMicroAction?
+    private var nextGroundPreenAt: Date = .distantPast
+    private var nextChirpAt: Date = .distantPast
+    private var nextDrowsyZzzAt: Date?
 
     // MARK: - Window Perching State
 
@@ -122,7 +144,7 @@ final class BehaviourDriver {
         let windowMaxX: Double
         var leaveAt: Date
         var nextMicroActionAt: Date
-        var inMicroPreen: Bool
+        var microAction: IdleMicroAction?
     }
 
     private struct PerchDeparture {
@@ -166,6 +188,10 @@ final class BehaviourDriver {
     private var lastWaryAlertAt = Date.distantPast
     /// Fires once when Coco notices a nearby cursor and enters `.wary`.
     var onWaryAlert: (() -> Void)?
+    /// Fires when happy Coco lets out a spontaneous cheerful chirp.
+    var onChirp: (() -> Void)?
+    /// Fires sporadically while awake Coco is drowsy before Deep Sleep.
+    var onDrowsyZzz: (() -> Void)?
 
     struct SpriteSet {
         let idle, sad: Sprite
@@ -249,8 +275,13 @@ final class BehaviourDriver {
         // Built from the mood she loads with, not from a hardcoded happy idle: at
         // launch she never passes through a transition, so nothing else would set it.
         let face = sim.mood == .sad ? sprites.sad : sprites.idle
-        self.animator = Animator(clip: .breathing(face, blink: sprites.blink))
+        let drowsy = sim.sleep == .awake && sim.needs.energy < Self.drowsyBelow
+        let initialClip: Clip = drowsy
+            ? .drowsyBreathing(face, blink: sprites.blink)
+            : .breathing(face, blink: sprites.blink)
+        self.animator = Animator(clip: initialClip)
         self.restingMood = sim.mood
+        self.restingDrowsy = drowsy
     }
 
     // MARK: - Output
@@ -373,6 +404,8 @@ final class BehaviourDriver {
 
         // Priority 3: Sleep (deep sleep or idle nap).
         if sim.sleep != .awake {
+            restingMicroAction = nil
+            nextDrowsyZzzAt = nil
             perchFlight = nil
             perchDeparture = nil
             perchFall = nil
@@ -501,10 +534,31 @@ final class BehaviourDriver {
         case .walking, .flying:
             let base = behaviour == .flying ? Self.flySpeed
                                             : (running ? Self.runSpeed : Self.walkSpeed)
-            advanceTowardsTarget(dt: dt, speed: sim.mood == .sad ? base * 0.65 : base)
+            let speedFactor: Double
+            if running {
+                speedFactor = 1.0
+            } else if sim.mood == .sad {
+                speedFactor = 0.65
+            } else if isDrowsy {
+                speedFactor = 0.75
+            } else {
+                speedFactor = 1.0
+            }
+            advanceTowardsTarget(dt: dt, speed: base * speedFactor)
 
         case .resting:
-            if restingMood != sim.mood { enter(.resting) }
+            if restingMicroAction != nil {
+                if animator.isFinished {
+                    restingMicroAction = nil
+                    playRestingClip()
+                    restUntil = now.addingTimeInterval(Double.random(in: 2.5...5.5))
+                }
+                return
+            }
+            if restingMood != sim.mood || restingDrowsy != isDrowsy {
+                playRestingClip()
+            }
+            tickDrowsyZzz(now: now)
             if now >= restUntil {
                 decide(now: now, cursor: cursor, in: screen)
             }
@@ -648,7 +702,7 @@ final class BehaviourDriver {
                     windowMaxX: flight.windowMaxX,
                     leaveAt: now.addingTimeInterval(staySeconds),
                     nextMicroActionAt: now.addingTimeInterval(Double.random(in: 3.2...7.5)),
-                    inMicroPreen: false
+                    microAction: nil
                 )
                 perchFlight = nil
                 enter(.perched)
@@ -673,14 +727,14 @@ final class BehaviourDriver {
             return
         }
 
-        if restingMood != sim.mood, !perch.inMicroPreen {
+        if (restingMood != sim.mood || restingDrowsy != isDrowsy), perch.microAction == nil {
             playPerchedIdleClip()
         }
 
-        // Handle in-progress preening clip.
-        if perch.inMicroPreen {
+        // Handle in-progress perched micro-action (preening or happy chirping).
+        if perch.microAction != nil {
             if animator.isFinished {
-                perch.inMicroPreen = false
+                perch.microAction = nil
                 perch.nextMicroActionAt = now.addingTimeInterval(Double.random(in: 4.5...9.5))
                 activePerch = perch
                 playPerchedIdleClip()
@@ -690,20 +744,33 @@ final class BehaviourDriver {
             return
         }
 
+        tickDrowsyZzz(now: now)
+
         // Voluntary departure once perch stay has elapsed.
         if now >= perch.leaveAt {
             startPerchTakeoff(startled: false, now: now, in: screen)
             return
         }
 
-        // Schedule occasional organic micro-movements while perched (preening or turning around).
+        // Schedule occasional organic micro-movements while perched (preening, chirping, or turning).
         if now >= perch.nextMicroActionAt {
+            if isDrowsy {
+                perch.nextMicroActionAt = now.addingTimeInterval(Double.random(in: 4.5...8.5))
+                activePerch = perch
+                return
+            }
             let roll = Double.random(in: 0...1)
-            if roll < 0.42, !sprites.perchPreen.isEmpty {
-                perch.inMicroPreen = true
+            if roll < 0.38, !sprites.perchPreen.isEmpty {
+                perch.microAction = .preening
                 activePerch = perch
                 animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
-            } else if roll < 0.72 {
+            } else if roll >= 0.38, roll < 0.58, sim.mood == .happy, now >= nextChirpAt {
+                perch.microAction = .chirping
+                activePerch = perch
+                nextChirpAt = now.addingTimeInterval(Double.random(in: 22...45))
+                animator.play(makeChirpClip(perched: true))
+                onChirp?()
+            } else if roll >= 0.58, roll < 0.78 {
                 facingRight.toggle()
                 perch.nextMicroActionAt = now.addingTimeInterval(Double.random(in: 3.2...7.5))
                 activePerch = perch
@@ -992,6 +1059,17 @@ final class BehaviourDriver {
     }
 
     private func decide(now: Date, cursor: CGPoint, in screen: NSRect) {
+        // Drowsy before Deep Sleep: mostly stays put nodding off instead of fluttering about.
+        if isDrowsy {
+            let roll = Double.random(in: 0...1)
+            if roll < 0.72 {
+                rest(for: Double.random(in: 5...10), from: now)
+                return
+            }
+            walkTo(x: nearbyX(in: screen))
+            return
+        }
+
         // Occasionally fly up and perch on a visible desktop window edge.
         if now >= nextPerchAllowedAt {
             let perchChance = sim.mood == .sad ? 0.10 : 0.28
@@ -1002,10 +1080,28 @@ final class BehaviourDriver {
             }
         }
 
+        // Occasional ground preening (reuses perch_preen sprites, which share the floor anchor).
+        if sim.mood != .sad, !sprites.perchPreen.isEmpty, now >= nextGroundPreenAt,
+           Double.random(in: 0...1) < 0.20 {
+            restingMicroAction = .preening
+            nextGroundPreenAt = now.addingTimeInterval(Double.random(in: 18...40))
+            animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
+            return
+        }
+
+        // Occasional spontaneous cheerful chirp when happy.
+        if sim.mood == .happy, now >= nextChirpAt, Double.random(in: 0...1) < 0.20 {
+            restingMicroAction = .chirping
+            nextChirpAt = now.addingTimeInterval(Double.random(in: 22...45))
+            animator.play(makeChirpClip(perched: false))
+            onChirp?()
+            return
+        }
+
         let roll = Double.random(in: 0...1)
         // Sad, she mostly stays put rather than flying about.
         if sim.mood == .sad, roll < 0.55 {
-            rest(for: Double.random(in: 6...14))
+            rest(for: Double.random(in: 6...14), from: now)
             return
         }
         if roll < 0.55 {
@@ -1014,8 +1110,33 @@ final class BehaviourDriver {
             flyTo(CGPoint(x: edgeBiasedX(in: screen),
                           y: screen.minY + Double.random(in: 0...(screen.height * 0.45))))
         } else {
-            rest(for: Double.random(in: 2...6))
+            rest(for: Double.random(in: 2...6), from: now)
         }
+    }
+
+    private func tickDrowsyZzz(now: Date) {
+        guard isDrowsy else {
+            nextDrowsyZzzAt = nil
+            return
+        }
+        if let scheduled = nextDrowsyZzzAt {
+            if now >= scheduled {
+                nextDrowsyZzzAt = now.addingTimeInterval(Double.random(in: 6.5...12.5))
+                onDrowsyZzz?()
+            }
+        } else {
+            nextDrowsyZzzAt = now.addingTimeInterval(Double.random(in: 3.5...7.5))
+        }
+    }
+
+    private func makeChirpClip(perched: Bool) -> Clip {
+        let rest = perched ? (sprites.perchIdle ?? sprites.idle) : sprites.idle
+        guard sprites.petted.count >= 3 else {
+            return Clip(frames: sprites.petted + [rest], fps: 8, loops: false)
+        }
+        return Clip(frames: [sprites.petted[0], sprites.petted[1], sprites.petted[2],
+                             sprites.petted[1], rest],
+                    fps: 8, loops: false)
     }
 
     private func nearbyX(in screen: NSRect) -> Double {
@@ -1051,16 +1172,21 @@ final class BehaviourDriver {
 
     private func enter(_ next: Behaviour) {
         if next != .walking { running = false }
+        if next != .resting { restingMicroAction = nil }
         behaviour = next
         switch next {
         case .resting:
             playRestingClip()
-            rest(for: sim.mood == .sad ? Double.random(in: 6...14) : Double.random(in: 2...6))
+            let restDuration = sim.mood == .sad
+                ? Double.random(in: 6...14)
+                : (isDrowsy ? Double.random(in: 5...10) : Double.random(in: 2...6))
+            rest(for: restDuration)
         case .walking:
             animator.play(Clip(frames: Array(sprites.walk.prefix(3)), fps: 8, loops: true))
         case .flying, .perchingApproach:
             animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
         case .perched:
+            activePerch?.microAction = nil
             playPerchedIdleClip()
         case .perchTakeoff:
             if !sprites.perchTakeoff.isEmpty {
@@ -1075,6 +1201,7 @@ final class BehaviourDriver {
                 animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
             }
         case .wary:
+            activePerch?.microAction = nil
             if !sprites.wary.isEmpty {
                 animator.play(Clip(frames: sprites.wary, fps: 8, loops: true))
             } else {
@@ -1091,9 +1218,16 @@ final class BehaviourDriver {
 
     private func playRestingClip() {
         let calm = sim.mood == .sad ? sprites.sad : sprites.idle
-        let cadence = Double.random(in: 3.4...5.2)
-        animator.play(.breathing(calm, blink: sprites.blink, seconds: cadence))
+        let drowsy = isDrowsy
+        if drowsy {
+            let cadence = Double.random(in: 2.8...4.0)
+            animator.play(.drowsyBreathing(calm, blink: sprites.blink, seconds: cadence))
+        } else {
+            let cadence = Double.random(in: 3.4...5.2)
+            animator.play(.breathing(calm, blink: sprites.blink, seconds: cadence))
+        }
         restingMood = sim.mood
+        restingDrowsy = drowsy
     }
 
     private func playPerchedIdleClip() {
@@ -1103,17 +1237,25 @@ final class BehaviourDriver {
         let blinkSeq = (sim.mood != .sad && !sprites.perchBlink.isEmpty)
             ? sprites.perchBlink
             : sprites.blink
-        let cadence = Double.random(in: 3.2...5.8)
-        animator.play(.breathing(calm, blink: blinkSeq, seconds: cadence))
+        let drowsy = isDrowsy
+        if drowsy {
+            let cadence = Double.random(in: 2.8...4.2)
+            animator.play(.drowsyBreathing(calm, blink: blinkSeq, seconds: cadence))
+        } else {
+            let cadence = Double.random(in: 3.2...5.8)
+            animator.play(.breathing(calm, blink: blinkSeq, seconds: cadence))
+        }
         restingMood = sim.mood
+        restingDrowsy = drowsy
     }
 
     /// Stop, and stand there.
-    private func rest(for seconds: Double) {
+    private func rest(for seconds: Double, from now: Date = Date()) {
         running = false
+        restingMicroAction = nil
         if behaviour != .resting { playRestingClip() }
         behaviour = .resting
-        restUntil = Date().addingTimeInterval(seconds)
+        restUntil = now.addingTimeInterval(seconds)
     }
 
     private func walkTo(x: Double) {
@@ -1171,6 +1313,7 @@ final class BehaviourDriver {
 
     /// A short clip that plays once and hands control back.
     func react(with clip: Clip) {
+        restingMicroAction = nil
         behaviour = .reacting
         animator.play(clip)
     }

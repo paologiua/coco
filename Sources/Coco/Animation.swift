@@ -26,6 +26,21 @@ struct Clip {
         return Clip(frames: Array(repeating: open, count: total - blink.count) + blink,
                     fps: fps, loops: true)
     }
+
+    /// A heavy, slow blink used when Coco is drowsy before Deep Sleep: eyelids droop,
+    /// stay shut for roughly a second, and slowly open again.
+    static func drowsyBreathing(_ open: Sprite, blink: [Sprite], seconds: Double = 3.2,
+                                fps: Double = 8) -> Clip {
+        guard blink.count >= 4 else {
+            return breathing(open, blink: blink, seconds: seconds, fps: fps)
+        }
+        let heavyBlink = [blink[0], blink[1], blink[1]]
+            + Array(repeating: blink[2], count: 8)
+            + [blink[3]]
+        let total = max(heavyBlink.count + 4, Int(seconds * fps))
+        return Clip(frames: Array(repeating: open, count: total - heavyBlink.count) + heavyBlink,
+                    fps: fps, loops: true)
+    }
 }
 
 /// Plays one clip at a time.
