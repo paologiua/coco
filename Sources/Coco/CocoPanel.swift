@@ -21,6 +21,7 @@ final class CocoPanel: NSPanel {
         level = .statusBar
 
         collectionBehavior = Self.everywhere
+        colorSpace = .sRGB
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false

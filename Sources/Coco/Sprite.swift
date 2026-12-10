@@ -115,10 +115,11 @@ struct Sprite {
         // The pointer CGContext is given must not outlive this closure, so the drawing
         // and the alpha read both happen inside it.
         raw.withUnsafeMutableBytes { buffer in
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
             guard let ctx = CGContext(data: buffer.baseAddress,
                                       width: w, height: h,
                                       bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      space: colorSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return }
 
