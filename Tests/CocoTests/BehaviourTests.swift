@@ -31,7 +31,8 @@ struct BehaviourTests {
         return try #require(Sprite(name: name, source: image))
     }
 
-    func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false) throws -> BehaviourDriver {
+    func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false,
+                    withPerchLand: Bool = false) throws -> BehaviourDriver {
         func many(_ stem: String, _ count: Int) throws -> [Sprite] {
             try (0..<count).map { try fixture("\(stem)_\($0)") }
         }
@@ -46,6 +47,7 @@ struct BehaviourTests {
                                            },
                                            peck: try many("peck", 8),
                                            struggle: try many("struggle", 8),
+                                           perchLand: withPerchLand ? try many("perch_land", 4) : [],
                                            perchPreen: withPerchPreen ? try many("perch_preen", 4) : [],
                                            hatted: [:])
         return BehaviourDriver(sim: sim, sprites: set,
@@ -653,5 +655,135 @@ struct BehaviourTests {
                               cursor: farCursor, screen: screen)
         }
         #expect(drowsyChirps == 0)
+    }
+
+    // MARK: - Drag & drop window perching
+
+    @Test func releasedNearWindowEdgeGlidesOntoItAndStaysDespiteDropCursor() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        let window = Perch(id: 42,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 445))
+        let dropCursor = driver.bodyCentre
+        driver.endDrag(screen: screen)
+
+        #expect(driver.behaviour == .perchingApproach)
+
+        var sawPerchLand = false
+        for i in 0..<30 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: dropCursor, screen: screen)
+            if driver.frame.name.hasPrefix("perch_land") { sawPerchLand = true }
+            if driver.behaviour == .perched { break }
+        }
+
+        #expect(sawPerchLand, "expected perch_land wing-flare frames during drop glide")
+        #expect(driver.behaviour == .perched)
+        #expect(abs(driver.position.y - 400) < 1)
+
+        // Leaving the cursor right where the drag ended must not immediately startle her off.
+        for i in 0..<10 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(2 + Double(i) * 0.1),
+                        cursor: dropCursor, screen: screen)
+        }
+        #expect(driver.behaviour == .perched)
+
+        // Once the cursor moves far away and comes back, normal startle resumes.
+        let away = CGPoint(x: dropCursor.x + 350, y: dropCursor.y)
+        driver.tick(dt: 0.1, now: now.addingTimeInterval(3.5), cursor: away, screen: screen)
+        driver.tick(dt: 0.1, now: now.addingTimeInterval(3.6), cursor: driver.bodyCentre, screen: screen)
+        #expect(driver.behaviour == .perchTakeoff)
+    }
+
+    @Test func releasedFarFromWindowOrOverDockStillFliesAway() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim)
+        let window = Perch(id: 42,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           isApplicationWindow: true)
+        let dock = Perch(id: 99,
+                         frame: CGRect(x: 100, y: 0, width: 800, height: 80),
+                         exposedTopSpans: [100...900],
+                         isApplicationWindow: false)
+        driver.availablePerches = [window, dock]
+
+        // Way above the window top edge: flies off as usual.
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 600))
+        driver.endDrag(screen: screen)
+        #expect(driver.behaviour == .flying)
+
+        // Right over a non-application Dock surface: flies off rather than snapping to it.
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 400, y: 95))
+        driver.endDrag(screen: screen)
+        #expect(driver.behaviour == .flying)
+    }
+
+    @Test func releasedBetweenTwoWindowsPicksTheClosestTopEdge() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim)
+        let lower = Perch(id: 10,
+                          frame: CGRect(x: 200, y: 50, width: 500, height: 300),
+                          exposedTopSpans: [292...664],
+                          isApplicationWindow: true)
+        let upper = Perch(id: 20,
+                          frame: CGRect(x: 200, y: 130, width: 500, height: 300),
+                          exposedTopSpans: [292...664],
+                          isApplicationWindow: true)
+        driver.availablePerches = [lower, upper]
+
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 445))
+        driver.endDrag(screen: screen)
+        #expect(driver.behaviour == .perchingApproach)
+
+        for i in 0..<30 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .perched { break }
+        }
+        #expect(driver.behaviour == .perched)
+        #expect(abs(driver.position.y - 430) < 1)
+    }
+
+    /// Windows sitting just below the menu bar (within `Perches.requiredHeadroom` of
+    /// `screen.maxY`) must still be perchable without `originBounds` clamping `landing.y`
+    /// below the window rim and aborting the approach.
+    @Test func releasedNearHighWindowUnderMenuBarStillLandsAndPerches() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        // Top edge at y = 710 on an 800-tall screen: 90 pt of headroom (>= requiredHeadroom 84).
+        let highWindow = Perch(id: 77,
+                               frame: CGRect(x: 200, y: 310, width: 500, height: 400),
+                               exposedTopSpans: [292...664],
+                               isApplicationWindow: true)
+        driver.availablePerches = [highWindow]
+
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 700))
+        let dropCursor = driver.bodyCentre
+        driver.endDrag(screen: screen)
+
+        #expect(driver.behaviour == .perchingApproach)
+
+        var sawPerchLand = false
+        for i in 0..<30 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: dropCursor, screen: screen)
+            if driver.frame.name.hasPrefix("perch_land") { sawPerchLand = true }
+            if driver.behaviour == .perched { break }
+        }
+
+        #expect(sawPerchLand, "expected perch_land frames on high window")
+        #expect(driver.behaviour == .perched)
+        #expect(abs(driver.position.y - 710) < 1)
     }
 }

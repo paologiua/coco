@@ -826,6 +826,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let screen = currentScreen().visibleFrame
 
         guard wasClick else {
+            windowObserver.markDirty()
+            driver.availablePerches = windowObserver.refreshIfNeeded(now: Date(), mode: .activePerch)
             driver.endDrag(screen: screen)
             return
         }

@@ -43,6 +43,10 @@ final class BehaviourDriver {
     /// Energy threshold below which awake Coco shows pre-sleep drowsiness (heavy blinks,
     /// sporadic Zzz, calmer wandering) before Deep Sleep triggers at `Simulation.deepSleepBelow`.
     static let drowsyBelow = 30.0
+    /// How close to a window's top edge Coco can be released after a drag to glide onto it.
+    static let dropPerchAboveDistance = 110.0
+    static let dropPerchBelowDistance = 55.0
+    static let dropPerchHorizontalSlack = 48.0
     /// A bird that crosses the text you are typing gets the app closed on day two, so
     /// she keeps to the outer thirds of the screen unless dropped elsewhere.
     private static let edgeBias = 0.72
@@ -134,6 +138,7 @@ final class BehaviourDriver {
         let duration: Double
         var elapsed: Double
         var brakingStarted: Bool
+        let placedByHuman: Bool
     }
 
     private struct ActivePerch {
@@ -276,10 +281,9 @@ final class BehaviourDriver {
         // launch she never passes through a transition, so nothing else would set it.
         let face = sim.mood == .sad ? sprites.sad : sprites.idle
         let drowsy = sim.sleep == .awake && sim.needs.energy < Self.drowsyBelow
-        let initialClip: Clip = drowsy
-            ? .drowsyBreathing(face, blink: sprites.blink)
-            : .breathing(face, blink: sprites.blink)
-        self.animator = Animator(clip: initialClip)
+        self.animator = Animator(clip: Self.makeIdleClip(open: face, blink: sprites.blink,
+                                                         drowsy: drowsy,
+                                                         drowsySeconds: 3.2, normalSeconds: 4.0))
         self.restingMood = sim.mood
         self.restingDrowsy = drowsy
     }
@@ -329,18 +333,21 @@ final class BehaviourDriver {
         return (sprites.idle.drawnCentre.y - (lo + hi) / 2) * scale
     }
 
-    /// Window positions that keep her DRAWING on screen, rather than her window.
+    /// Foot-anchored `position` bounds that keep her DRAWING on screen, rather than her window.
+    /// `displayPosition.y` subtracts `Canvas.floorMargin`, so adding it back here converts
+    /// window-origin bounds into `position.y` bounds.
     func originBounds(in screen: NSRect) -> (x: ClosedRange<Double>, y: ClosedRange<Double>) {
         let box = sprites.idle.drawnBounds
         let stage = Double(Canvas.stageHeight)
         let sky = Double(Canvas.particleHeadroom)
+        let floor = Double(Canvas.floorMargin)
         // Distance from the window's bottom edge up to her head and to her feet.
         let toHead = (stage - sky - box.minY) * scale
         let toFeet = (stage - sky - box.maxY) * scale
         let loX = screen.minX - box.minX * scale
         let hiX = max(loX, screen.maxX - box.maxX * scale)
-        let loY = screen.minY - toFeet
-        let hiY = max(loY, screen.maxY - toHead)
+        let loY = screen.minY - toFeet + floor
+        let hiY = max(loY, screen.maxY - toHead + floor)
         return (loX...hiX, loY...hiY)
     }
 
@@ -570,35 +577,48 @@ final class BehaviourDriver {
 
     // MARK: - Window Perching Lifecycle
 
-    private func choosePerch(cursor: CGPoint, in screen: NSRect) -> (perch: Perch, footX: Double, landing: CGPoint)? {
-        let candidates = availablePerches.filter { perch in
-            guard perch.isApplicationWindow else { return false }
-            // Window top edge must lie on Coco's current screen with headroom above it.
-            guard perch.frame.maxY >= screen.minY + 40,
-                  perch.frame.maxY + Perches.requiredHeadroom <= screen.maxY
-            else { return false }
+    private struct PerchTarget {
+        let perch: Perch
+        let footX: Double
+        let landing: CGPoint
+    }
+
+    /// Exposed top-edge intervals of `perch` that lie on `screen` with headroom above
+    /// and enough horizontal room for Coco to stand safely.
+    private func usableTopSpans(for perch: Perch, in screen: NSRect) -> [ClosedRange<Double>] {
+        guard perch.isApplicationWindow else { return [] }
+        let edgeY = Double(perch.frame.maxY)
+        guard edgeY >= screen.minY + 40,
+              edgeY + Perches.requiredHeadroom <= screen.maxY,
+              edgeY <= originBounds(in: screen).y.upperBound
+        else { return [] }
+        return perch.exposedTopSpans.compactMap { span -> ClosedRange<Double>? in
+            let lo = max(span.lowerBound, screen.minX + 48)
+            let hi = min(span.upperBound, screen.maxX - 48)
+            return (hi - lo) >= Perches.minExposedSpanWidth ? lo...hi : nil
+        }
+    }
+
+    private func choosePerch(cursor: CGPoint, in screen: NSRect) -> PerchTarget? {
+        let candidates = availablePerches.compactMap { perch -> (perch: Perch, spans: [ClosedRange<Double>])? in
             let overlapsScreenX = perch.frame.maxX > screen.minX + 80
                 && perch.frame.minX < screen.maxX - 80
-            return overlapsScreenX && !perch.exposedTopSpans.isEmpty
+            guard overlapsScreenX else { return nil }
+            let spans = usableTopSpans(for: perch, in: screen)
+            return spans.isEmpty ? nil : (perch, spans)
         }
         guard !candidates.isEmpty else { return nil }
 
         // Slight natural bias toward frontmost windows while still visiting others.
         let pool = Array(candidates.prefix(4))
-        guard let chosen = pool.randomElement() else { return nil }
-
-        // Pick an exposed span wide enough for Coco, weighting slightly toward longer spans.
-        let validSpans = chosen.exposedTopSpans.compactMap { span -> ClosedRange<Double>? in
-            let lo = max(span.lowerBound, screen.minX + 48)
-            let hi = min(span.upperBound, screen.maxX - 48)
-            return (hi - lo) >= Perches.minExposedSpanWidth ? lo...hi : nil
-        }
-        guard let span = validSpans.randomElement() else { return nil }
+        guard let chosen = pool.randomElement(),
+              let span = chosen.spans.randomElement()
+        else { return nil }
 
         // Avoid landing right at the very edge of an exposed span.
         let inset = min(24.0, (span.upperBound - span.lowerBound) * 0.25)
         let footX = Double.random(in: (span.lowerBound + inset)...(span.upperBound - inset))
-        let landingY = chosen.frame.maxY
+        let landingY = Double(chosen.perch.frame.maxY)
 
         // Don't fly right into the user's hand or pick a perch practically identical to current spot.
         if hypot(footX - cursor.x, landingY + 40 - cursor.y) < Self.personalSpace + 30 {
@@ -609,27 +629,74 @@ final class BehaviourDriver {
         }
 
         let approachRight = footX >= bodyCentre.x
+        let landing = perchLandingPoint(footX: footX, topY: landingY,
+                                        approachRight: approachRight, in: screen)
+        return PerchTarget(perch: chosen.perch, footX: footX, landing: landing)
+    }
+
+    /// Finds the nearest valid window top edge close enough to Coco's release point after a drag.
+    private func findDropPerch(in screen: NSRect) -> PerchTarget? {
+        var best: (target: PerchTarget, distance: Double)?
+        let centreX = bodyCentre.x
+
+        for perch in availablePerches {
+            let spans = usableTopSpans(for: perch, in: screen)
+            guard !spans.isEmpty else { continue }
+
+            let edgeY = Double(perch.frame.maxY)
+            let dy = position.y - edgeY
+            guard dy >= -Self.dropPerchBelowDistance, dy <= Self.dropPerchAboveDistance else { continue }
+
+            for span in spans {
+                guard centreX >= span.lowerBound - Self.dropPerchHorizontalSlack,
+                      centreX <= span.upperBound + Self.dropPerchHorizontalSlack
+                else { continue }
+
+                let inset = min(20.0, (span.upperBound - span.lowerBound) * 0.2)
+                let footX = min(max(centreX, span.lowerBound + inset), span.upperBound - inset)
+                let distance = hypot(footX - centreX, edgeY - position.y)
+                if best == nil || distance < best!.distance {
+                    let approachRight = abs(footX - centreX) >= 6 ? (footX >= centreX) : facingRight
+                    let landing = perchLandingPoint(footX: footX, topY: edgeY,
+                                                    approachRight: approachRight, in: screen)
+                    best = (PerchTarget(perch: perch, footX: footX, landing: landing), distance)
+                }
+            }
+        }
+
+        return best?.target
+    }
+
+    private func perchLandingPoint(footX: Double, topY: Double,
+                                   approachRight: Bool, in screen: NSRect) -> CGPoint {
         let centreX = approachRight
             ? sprites.idle.drawnCentre.x
             : Double(Canvas.width) - sprites.idle.drawnCentre.x
         let limit = originBounds(in: screen)
         let landingX = min(max(footX - centreX * scale, limit.x.lowerBound), limit.x.upperBound)
-        let clampedY = min(max(landingY, limit.y.lowerBound), limit.y.upperBound)
-        return (chosen, footX, CGPoint(x: landingX, y: clampedY))
+        let clampedY = min(max(topY, limit.y.lowerBound), limit.y.upperBound)
+        return CGPoint(x: landingX, y: clampedY)
     }
 
-    private func startPerchApproach(to choice: (perch: Perch, footX: Double, landing: CGPoint),
-                                    in screen: NSRect) {
+    private func startPerchApproach(to choice: PerchTarget,
+                                    in screen: NSRect,
+                                    placedByHuman: Bool = false) {
         let start = position
         let landing = choice.landing
         let distance = hypot(landing.x - start.x, landing.y - start.y)
-        let arcLift = min(90.0, max(38.0, distance * 0.16))
+        let arcLift = placedByHuman
+            ? min(52.0, max(20.0, distance * 0.32))
+            : min(90.0, max(38.0, distance * 0.16))
         let limit = originBounds(in: screen)
         let apexY = min(max(start.y, landing.y) + arcLift, limit.y.upperBound)
         let control = CGPoint(x: start.x + (landing.x - start.x) * 0.55, y: apexY)
-        let duration = max(0.58, (distance / Self.flySpeed) * 1.18)
+        let duration = placedByHuman
+            ? max(0.36, min(0.75, (distance / Self.flySpeed) * 1.15))
+            : max(0.58, (distance / Self.flySpeed) * 1.18)
 
-        facingRight = landing.x >= start.x
+        if !placedByHuman || abs(landing.x - start.x) >= 6 {
+            facingRight = landing.x >= start.x
+        }
         target = nil
         activePerch = nil
         perchDeparture = nil
@@ -643,7 +710,8 @@ final class BehaviourDriver {
                                   landing: landing,
                                   duration: duration,
                                   elapsed: 0,
-                                  brakingStarted: false)
+                                  brakingStarted: false,
+                                  placedByHuman: placedByHuman)
         enter(.perchingApproach)
     }
 
@@ -676,7 +744,8 @@ final class BehaviourDriver {
         )
 
         // Trigger braking/landing wing-flare frames during the final approach stretch.
-        if !flight.brakingStarted, rawT >= 0.72 {
+        let brakingStart = flight.placedByHuman ? 0.55 : 0.72
+        if !flight.brakingStarted, rawT >= brakingStart {
             flight.brakingStarted = true
             if !sprites.perchLand.isEmpty {
                 animator.play(Clip(frames: sprites.perchLand, fps: 9.5, loops: false))
@@ -691,9 +760,14 @@ final class BehaviourDriver {
                 || sprites.perchLand.isEmpty
                 || animator.isFinished
             if landingFinished {
-                let staySeconds = sim.mood == .sad
-                    ? Double.random(in: 20...48)
-                    : Double.random(in: 14...40)
+                let staySeconds: Double
+                if flight.placedByHuman {
+                    staySeconds = Double.random(in: 45...90)
+                } else {
+                    staySeconds = sim.mood == .sad
+                        ? Double.random(in: 20...48)
+                        : Double.random(in: 14...40)
+                }
                 activePerch = ActivePerch(
                     id: flight.perchID,
                     footX: flight.footX,
@@ -763,13 +837,11 @@ final class BehaviourDriver {
             if roll < 0.38, !sprites.perchPreen.isEmpty {
                 perch.microAction = .preening
                 activePerch = perch
-                animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
+                playPreenClip()
             } else if roll >= 0.38, roll < 0.58, sim.mood == .happy, now >= nextChirpAt {
                 perch.microAction = .chirping
                 activePerch = perch
-                nextChirpAt = now.addingTimeInterval(Double.random(in: 22...45))
-                animator.play(makeChirpClip(perched: true))
-                onChirp?()
+                startChirp(perched: true, now: now)
             } else if roll >= 0.58, roll < 0.78 {
                 facingRight.toggle()
                 perch.nextMicroActionAt = now.addingTimeInterval(Double.random(in: 3.2...7.5))
@@ -1085,16 +1157,14 @@ final class BehaviourDriver {
            Double.random(in: 0...1) < 0.20 {
             restingMicroAction = .preening
             nextGroundPreenAt = now.addingTimeInterval(Double.random(in: 18...40))
-            animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
+            playPreenClip()
             return
         }
 
         // Occasional spontaneous cheerful chirp when happy.
         if sim.mood == .happy, now >= nextChirpAt, Double.random(in: 0...1) < 0.20 {
             restingMicroAction = .chirping
-            nextChirpAt = now.addingTimeInterval(Double.random(in: 22...45))
-            animator.play(makeChirpClip(perched: false))
-            onChirp?()
+            startChirp(perched: false, now: now)
             return
         }
 
@@ -1127,6 +1197,16 @@ final class BehaviourDriver {
         } else {
             nextDrowsyZzzAt = now.addingTimeInterval(Double.random(in: 3.5...7.5))
         }
+    }
+
+    private func playPreenClip() {
+        animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
+    }
+
+    private func startChirp(perched: Bool, now: Date) {
+        nextChirpAt = now.addingTimeInterval(Double.random(in: 22...45))
+        animator.play(makeChirpClip(perched: perched))
+        onChirp?()
     }
 
     private func makeChirpClip(perched: Bool) -> Clip {
@@ -1216,18 +1296,28 @@ final class BehaviourDriver {
         }
     }
 
-    private func playRestingClip() {
-        let calm = sim.mood == .sad ? sprites.sad : sprites.idle
+    private static func makeIdleClip(open: Sprite, blink: [Sprite], drowsy: Bool,
+                                     drowsySeconds: Double, normalSeconds: Double) -> Clip {
+        drowsy
+            ? .drowsyBreathing(open, blink: blink, seconds: drowsySeconds)
+            : .breathing(open, blink: blink, seconds: normalSeconds)
+    }
+
+    private func playIdleClip(open: Sprite, blink: [Sprite],
+                              drowsyCadence: ClosedRange<Double>,
+                              normalCadence: ClosedRange<Double>) {
         let drowsy = isDrowsy
-        if drowsy {
-            let cadence = Double.random(in: 2.8...4.0)
-            animator.play(.drowsyBreathing(calm, blink: sprites.blink, seconds: cadence))
-        } else {
-            let cadence = Double.random(in: 3.4...5.2)
-            animator.play(.breathing(calm, blink: sprites.blink, seconds: cadence))
-        }
+        animator.play(Self.makeIdleClip(open: open, blink: blink, drowsy: drowsy,
+                                        drowsySeconds: Double.random(in: drowsyCadence),
+                                        normalSeconds: Double.random(in: normalCadence)))
         restingMood = sim.mood
         restingDrowsy = drowsy
+    }
+
+    private func playRestingClip() {
+        let calm = sim.mood == .sad ? sprites.sad : sprites.idle
+        playIdleClip(open: calm, blink: sprites.blink,
+                     drowsyCadence: 2.8...4.0, normalCadence: 3.4...5.2)
     }
 
     private func playPerchedIdleClip() {
@@ -1237,16 +1327,8 @@ final class BehaviourDriver {
         let blinkSeq = (sim.mood != .sad && !sprites.perchBlink.isEmpty)
             ? sprites.perchBlink
             : sprites.blink
-        let drowsy = isDrowsy
-        if drowsy {
-            let cadence = Double.random(in: 2.8...4.2)
-            animator.play(.drowsyBreathing(calm, blink: blinkSeq, seconds: cadence))
-        } else {
-            let cadence = Double.random(in: 3.2...5.8)
-            animator.play(.breathing(calm, blink: blinkSeq, seconds: cadence))
-        }
-        restingMood = sim.mood
-        restingDrowsy = drowsy
+        playIdleClip(open: calm, blink: blinkSeq,
+                     drowsyCadence: 2.8...4.2, normalCadence: 3.2...5.8)
     }
 
     /// Stop, and stand there.
@@ -1299,9 +1381,17 @@ final class BehaviourDriver {
             y: bird.minY + Double(Canvas.floorMargin) - sprites.idle.drawnBounds.minY * scale)
     }
 
-    /// Let go, she leaves — she is a bird, not something you put down.
+    /// Let go: if released near a visible window's top edge, glide onto it and keep the
+    /// human company there; otherwise fly off into open air.
     func endDrag(screen: NSRect) {
         perchBeforeDrag = nil
+        if let dropPerch = findDropPerch(in: screen) {
+            // Welcome the hand that just placed her so she does not immediately bolt from
+            // the cursor resting right where the drag ended.
+            welcomeCursor()
+            startPerchApproach(to: dropPerch, in: screen, placedByHuman: true)
+            return
+        }
         let limit = originBounds(in: screen)
         let leftEdge = limit.x.lowerBound + 20
         let rightEdge = max(leftEdge, limit.x.upperBound - 20)
