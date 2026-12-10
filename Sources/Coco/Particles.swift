@@ -7,11 +7,12 @@ import AppKit
 /// at draw time anyway.
 @MainActor
 final class ParticleField {
-    enum Kind { case zzz, heart, note, seed, confetti, refused, wary, feather }
+    enum Kind { case zzz, heart, note, seed, confetti, refused, wary, feather, chip }
 
     struct Particle {
         var position: CGPoint       // stage pixels, origin top-left
         var velocity: CGVector      // stage pixels per second
+        let gravity: Double         // stage pixels per second squared (positive pulls downward)
         var age: Double
         let lifetime: Double
         let kind: Kind
@@ -46,25 +47,28 @@ final class ParticleField {
 
     // MARK: - Emitting
 
-    private static func style(for kind: Kind, unit: Double) -> (colour: NSColor, dy: Double, lifetime: Double) {
+    private static func style(for kind: Kind, unit: Double) -> (colour: NSColor, dy: Double, gravity: Double, lifetime: Double) {
         let rise = -Double.random(in: 9...12) * unit
         switch kind {
         case .zzz:
-            return (NSColor(srgbRed: 0.91, green: 0.93, blue: 0.98, alpha: 1), rise, 2.2)
+            return (NSColor(srgbRed: 0.91, green: 0.93, blue: 0.98, alpha: 1), rise, 0, 2.2)
         case .heart:
-            return (NSColor(srgbRed: 0.357, green: 0.384, blue: 0.722, alpha: 1), rise, 2.2)
+            return (NSColor(srgbRed: 0.357, green: 0.384, blue: 0.722, alpha: 1), rise, 0, 2.2)
         case .note:
-            return (NSColor(srgbRed: 0.910, green: 0.812, blue: 0.247, alpha: 1), rise, 2.2)
+            return (NSColor(srgbRed: 0.910, green: 0.812, blue: 0.247, alpha: 1), rise, 0, 2.2)
         case .seed:
-            return (NSColor(srgbRed: 0.851, green: 0.769, blue: 0.549, alpha: 1), rise, 2.2)
+            return (NSColor(srgbRed: 0.851, green: 0.769, blue: 0.549, alpha: 1), rise, 0, 2.2)
         case .confetti:
-            return (confettiColours.randomElement()!, Double.random(in: 3...8) * unit, 1.6)
+            return (confettiColours.randomElement()!, Double.random(in: 3...8) * unit, 0, 1.6)
         case .refused:
-            return (NSColor(srgbRed: 0.86, green: 0.18, blue: 0.13, alpha: 1), rise, 2.2)
+            return (NSColor(srgbRed: 0.86, green: 0.18, blue: 0.13, alpha: 1), rise, 0, 2.2)
         case .wary:
-            return (NSColor(srgbRed: 0.96, green: 0.72, blue: 0.14, alpha: 1), rise, 1.15)
+            return (NSColor(srgbRed: 0.96, green: 0.72, blue: 0.14, alpha: 1), rise, 0, 1.15)
         case .feather:
-            return (featherColours.randomElement()!, Double.random(in: 2...5) * unit, 1.7)
+            return (featherColours.randomElement()!, Double.random(in: 2...5) * unit, 0, 1.7)
+        case .chip:
+            // Snappy upward pop away from the nibbled corner; gravity pulls chips down into an arc.
+            return (chipColours.randomElement()!, -Double.random(in: 18...30) * unit, 180.0, 0.7)
         }
     }
 
@@ -85,10 +89,19 @@ final class ParticleField {
                                   // up stay stacked however far apart they start.
                                   velocity: CGVector(dx: drift + Double.random(in: -7...7) * unit,
                                                      dy: spec.dy),
+                                  gravity: spec.gravity,
                                   age: 0,
                                   lifetime: spec.lifetime * Double.random(in: 0.8...1.2),
                                   kind: kind,
                                   tint: spec.colour))
+    }
+
+    /// Spray a small flurry of arcing window chips outward from Coco's beak while nibbling.
+    func sprayChips(at point: CGPoint, facingRight: Bool) {
+        let outward = facingRight ? 20.0 : -20.0
+        for _ in 0..<Int.random(in: 2...3) {
+            emit(.chip, at: point, drift: outward + Double.random(in: -24...24))
+        }
     }
 
     /// Emit over time rather than all at once. A burst of four hearts in one frame is
@@ -135,6 +148,7 @@ final class ParticleField {
         }
         for index in particles.indices {
             particles[index].age += dt
+            particles[index].velocity.dy += particles[index].gravity * dt
             particles[index].position.x += particles[index].velocity.dx * dt
             particles[index].position.y += particles[index].velocity.dy * dt
         }
@@ -159,6 +173,13 @@ final class ParticleField {
         NSColor(srgbRed: 0.478, green: 0.749, blue: 0.227, alpha: 1),
         NSColor(srgbRed: 0.910, green: 0.860, blue: 0.280, alpha: 1),
         NSColor(srgbRed: 0.620, green: 0.840, blue: 0.310, alpha: 1),
+    ]
+
+    /// Crisp light/mid-grey and warm-bezel chips that read against both light and dark windows.
+    private static let chipColours = [
+        NSColor(srgbRed: 0.94, green: 0.95, blue: 0.97, alpha: 1),
+        NSColor(srgbRed: 0.72, green: 0.75, blue: 0.80, alpha: 1),
+        NSColor(srgbRed: 0.98, green: 0.88, blue: 0.56, alpha: 1),
     ]
 
     /// Pixel matrices, drawn as squares at the panel's scale so they stay as chunky as
@@ -219,6 +240,10 @@ final class ParticleField {
                     ".###.",
                     ".##..",
                     "#...."]
+        case .chip:
+            // A tiny splinter/crumb flying off a nibbled window corner.
+            return ["##",
+                    "#."]
         }
     }
 }

@@ -10,6 +10,10 @@ struct Perch: Equatable, Sendable {
     /// already clear of the macOS traffic-light buttons, corners, screen bounds, and any
     /// front-to-back occluding windows above this one.
     let exposedTopSpans: [ClosedRange<Double>]
+    /// Full unoccluded horizontal intervals along `frame.maxY` (clipped to the display and
+    /// minus higher z-order occluding windows, without the landing-only traffic-light/corner
+    /// insets). Used to verify continuous walking paths and corner reach when nibbling corners.
+    let unoccludedTopSpans: [ClosedRange<Double>]
     /// True for normal regular-application windows (`layer == 0`); false for system surfaces
     /// such as the Dock (which may still serve as a sleep fallback, never awake perching).
     let isApplicationWindow: Bool
@@ -18,12 +22,32 @@ struct Perch: Equatable, Sendable {
          frame: CGRect,
          ownerPID: pid_t = 0,
          exposedTopSpans: [ClosedRange<Double>]? = nil,
+         unoccludedTopSpans: [ClosedRange<Double>]? = nil,
          isApplicationWindow: Bool = true) {
         self.id = id
         self.ownerPID = ownerPID
         self.frame = frame
-        self.exposedTopSpans = exposedTopSpans ?? [Double(frame.minX)...Double(frame.maxX)]
+        let full = [Double(frame.minX)...Double(frame.maxX)]
+        self.exposedTopSpans = exposedTopSpans ?? full
+        self.unoccludedTopSpans = unoccludedTopSpans ?? full
         self.isApplicationWindow = isApplicationWindow
+    }
+
+    /// True when `footX` rests on a supported top-edge interval (with standard 12 pt stance slack).
+    func supportsFoot(_ footX: Double, allowFullTopEdge: Bool = false) -> Bool {
+        let spans = allowFullTopEdge ? unoccludedTopSpans : exposedTopSpans
+        return spans.contains { span in
+            footX >= span.lowerBound - 12 && footX <= span.upperBound + 12
+        }
+    }
+
+    /// True when one continuous unoccluded top-edge interval connects `x1` and `x2`.
+    func isTopPathUnoccluded(from x1: Double, to x2: Double, tolerance: Double = 6.0) -> Bool {
+        let lo = min(x1, x2)
+        let hi = max(x1, x2)
+        return unoccludedTopSpans.contains { span in
+            lo >= span.lowerBound - tolerance && hi <= span.upperBound + tolerance
+        }
     }
 }
 
@@ -193,10 +217,20 @@ enum Perches {
                                             occluders: occluders)
             guard !exposed.isEmpty else { continue }
 
+            let fullMinX = max(Double(appKitRect.minX), Double(display.visible.minX))
+            let fullMaxX = min(Double(appKitRect.maxX), Double(display.visible.maxX))
+            let unoccluded = fullMaxX > fullMinX
+                ? subtractOccluders(from: fullMinX...fullMaxX,
+                                    edgeY: appKitRect.maxY,
+                                    occluders: occluders,
+                                    minSpanWidth: 20.0)
+                : []
+
             result.append(Perch(id: id,
                                 frame: appKitRect,
                                 ownerPID: pid,
                                 exposedTopSpans: exposed,
+                                unoccludedTopSpans: unoccluded,
                                 isApplicationWindow: true))
         }
 
@@ -207,7 +241,8 @@ enum Perches {
     /// around `edgeY`, returning only exposed spans wide enough for Coco to perch safely.
     static func subtractOccluders(from initial: ClosedRange<Double>,
                                   edgeY: Double,
-                                  occluders: [CGRect]) -> [ClosedRange<Double>] {
+                                  occluders: [CGRect],
+                                  minSpanWidth: Double = minExposedSpanWidth) -> [ClosedRange<Double>] {
         var spans: [ClosedRange<Double>] = [initial]
         // Vertical band from just below the rim up into Coco's body clearance above the rim.
         let bandMinY = edgeY - 8
@@ -235,7 +270,13 @@ enum Perches {
             if spans.isEmpty { break }
         }
 
-        return spans.filter { ($0.upperBound - $0.lowerBound) >= minExposedSpanWidth }
+        return spans.filter { ($0.upperBound - $0.lowerBound) >= minSpanWidth }
+    }
+
+    /// Horizontal window edge/corner side (left or right).
+    enum Edge: CaseIterable {
+        case left
+        case right
     }
 
     /// Validate whether a perch at `(perchID, footX, expectedTopY)` is still present, unmoved
@@ -244,25 +285,27 @@ enum Perches {
     /// If `expectedMinX` and `expectedMaxX` are supplied, translating the entire window
     /// horizontally (both edges shifted by > 4 pt) invalidates the perch so Coco slips off
     /// immediately rather than sliding along a moving titlebar, whereas resizing a single
-    /// distant edge leaves her peacefully perched.
+    /// distant edge leaves her peacefully perched (unless `pinnedEdge` pins that edge).
     static func validate(perchID: UInt32,
                          footX: Double,
                          expectedTopY: Double,
                          expectedMinX: Double? = nil,
                          expectedMaxX: Double? = nil,
+                         pinnedEdge: Edge? = nil,
+                         allowFullTopEdge: Bool = false,
                          in perches: [Perch]) -> Perch? {
         guard let current = perches.first(where: { $0.id == perchID }),
               abs(current.frame.maxY - expectedTopY) <= 2.5
         else { return nil }
+        let edgeTolerance = 4.0
         if let minX = expectedMinX, let maxX = expectedMaxX {
-            let leftMoved = abs(Double(current.frame.minX) - minX) > 4.0
-            let rightMoved = abs(Double(current.frame.maxX) - maxX) > 4.0
+            let leftMoved = abs(Double(current.frame.minX) - minX) > edgeTolerance
+            let rightMoved = abs(Double(current.frame.maxX) - maxX) > edgeTolerance
             if leftMoved && rightMoved { return nil }
+            if pinnedEdge == .left && leftMoved { return nil }
+            if pinnedEdge == .right && rightMoved { return nil }
         }
-        let footStillSupported = current.exposedTopSpans.contains { span in
-            footX >= span.lowerBound - 12 && footX <= span.upperBound + 12
-        }
-        return footStillSupported ? current : nil
+        return current.supportsFoot(footX, allowFullTopEdge: allowFullTopEdge) ? current : nil
     }
 }
 

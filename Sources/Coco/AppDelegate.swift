@@ -177,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }()
         let perchLand = sequence("perch_land", 4) ?? []
         let perchPreen = sequence("perch_preen", 4) ?? []
+        let perchNibble = sequence("perch_nibble", 4) ?? []
         let perchTakeoff = sequence("perch_takeoff", 3) ?? []
         let fall = sequence("fall", 4) ?? []
         let wary = sequence("wary", 4) ?? []
@@ -191,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let allFrames: [Sprite] = [idle, sad]
             + blink + petted + walk + fly + peck + struggle
             + [perchIdle].compactMap { $0 }
-            + perchBlink + perchLand + perchPreen + perchTakeoff + fall + wary
+            + perchBlink + perchLand + perchPreen + perchNibble + perchTakeoff + fall + wary
             + stretch + fluff + headbob
         for frame in allFrames {
             if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
@@ -202,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      walk: walk, fly: fly, peck: peck, struggle: struggle,
                      perchIdle: perchIdle, perchBlink: perchBlink,
                      perchLand: perchLand, perchPreen: perchPreen,
+                     perchNibble: perchNibble,
                      perchTakeoff: perchTakeoff, fall: fall, wary: wary,
                      stretch: stretch, fluff: fluff, headbob: headbob,
                      hatted: hatted)
@@ -239,6 +241,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         driver.onFluff = { [weak self] in
             guard let self else { return }
             self.particles.burst(.feather, count: Int.random(in: 2...3), across: self.driver.fluffSource)
+        }
+        driver.onNibble = { [weak self] in
+            guard let self else { return }
+            self.particles.sprayChips(at: self.driver.nibbleSource,
+                                      facingRight: self.driver.facingRight)
         }
         panel.setFrameOrigin(driver.displayPosition)
         if hasHatched, !sim.state.hidden { panel.showEverywhere() }

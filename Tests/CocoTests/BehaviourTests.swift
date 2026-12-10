@@ -33,6 +33,7 @@ struct BehaviourTests {
 
     func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false,
                     withPerchLand: Bool = false,
+                    withPerchNibble: Bool = false,
                     withBudgieAnims: Bool = false) throws -> BehaviourDriver {
         func many(_ stem: String, _ count: Int) throws -> [Sprite] {
             try (0..<count).map { try fixture("\(stem)_\($0)") }
@@ -50,6 +51,7 @@ struct BehaviourTests {
                                            struggle: try many("struggle", 8),
                                            perchLand: withPerchLand ? try many("perch_land", 4) : [],
                                            perchPreen: withPerchPreen ? try many("perch_preen", 4) : [],
+                                           perchNibble: withPerchNibble ? try many("perch_nibble", 4) : [],
                                            stretch: withBudgieAnims ? try many("stretch", 4) : [],
                                            fluff: withBudgieAnims ? try many("fluff", 4) : [],
                                            headbob: withBudgieAnims ? try many("headbob", 4) : [],
@@ -970,5 +972,479 @@ struct BehaviourTests {
         #expect(seenFluffFrames.contains("fluff_1") && seenFluffFrames.contains("fluff_3"),
                 "expected full fluff & shake clip after fall, saw \(seenFluffFrames)")
         #expect(fluffEvents > beforeFallFluffs)
+    }
+
+    /// Grounded landing frames (`perch_land_1..3`) must only play once Coco has stopped at
+    /// `flight.landing`, never while she is still translating across the screen.
+    @Test func perchApproachDoesNotSlideWhilePlayingGroundedLandingFrames() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        // Put Coco on the far left floor and a window on the right so she makes a long flight.
+        driver.moveTo(CGPoint(x: 40, y: 0))
+        let window = Perch(id: 64,
+                           frame: CGRect(x: 500, y: 120, width: 420, height: 320),
+                           exposedTopSpans: [592...884],
+                           isApplicationWindow: true)
+        driver.availablePerches = [window]
+
+        var startedApproach = false
+        var firstGroundedPosition: CGPoint?
+        var maxGroundedDrift = 0.0
+        var sawFlare = false
+        var landed = false
+
+        // Advance past the initial perch cooldown so she flies up autonomously.
+        for i in 0..<1800 {
+            let t = now.addingTimeInterval(30 + Double(i) * 0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour == .perchingApproach {
+                startedApproach = true
+                if driver.frame.name == "perch_land_0" { sawFlare = true }
+                if driver.frame.name == "perch_land_1"
+                    || driver.frame.name == "perch_land_2"
+                    || driver.frame.name == "perch_land_3" {
+                    if let anchor = firstGroundedPosition {
+                        maxGroundedDrift = max(maxGroundedDrift,
+                                               hypot(driver.position.x - anchor.x,
+                                                     driver.position.y - anchor.y))
+                    } else {
+                        firstGroundedPosition = driver.position
+                    }
+                }
+            } else if startedApproach && driver.behaviour == .perched {
+                landed = true
+                break
+            }
+        }
+
+        #expect(startedApproach, "expected Coco to autonomously fly to the window perch")
+        #expect(sawFlare, "expected airborne wing-flare frame (perch_land_0) before touchdown")
+        #expect(firstGroundedPosition != nil, "expected grounded settle frames on touchdown")
+        #expect(maxGroundedDrift < 0.01, "Coco slid \(maxGroundedDrift) pt during grounded landing frames")
+        #expect(landed)
+    }
+
+    // MARK: - Window corner nibbling
+
+    private func dropOntoWindow(_ driver: BehaviourDriver,
+                                window: Perch,
+                                dropX: Double? = nil,
+                                at startTime: Date) {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        driver.availablePerches = [window]
+        driver.beginDrag()
+        let x = dropX ?? Double(window.frame.midX) - Double(Canvas.width) / 2
+        driver.dragged(to: CGPoint(x: x, y: Double(window.frame.maxY) + 15))
+        driver.endDrag(screen: screen)
+        for i in 0..<40 {
+            driver.tick(dt: 0.05, now: startTime.addingTimeInterval(Double(i) * 0.05),
+                        cursor: farCursor, screen: screen)
+            if driver.behaviour == .perched { break }
+        }
+    }
+
+    /// Drops a fresh Coco onto `window` and ticks until `predicate` matches (retrying across
+    /// a few fresh perches so probabilistic micro-action rolls remain rock-solid in CI).
+    private func reachPerchedFrame(on window: Perch,
+                                   timeOffset: Double = 0,
+                                   maxTrials: Int = 12,
+                                   matching predicate: (BehaviourDriver) -> Bool) throws
+        -> (sim: Simulation, driver: BehaviourDriver, time: Date)? {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        for trial in 0..<maxTrials {
+            let sim = Simulation(state: .fresh(now: now))
+            let driver = try makeDriver(sim, withPerchNibble: true)
+            let base = now.addingTimeInterval(timeOffset + Double(trial) * 200)
+            dropOntoWindow(driver, window: window, at: base)
+            guard driver.behaviour == .perched else { continue }
+            for i in 0..<1400 {
+                let t = base.addingTimeInterval(3 + Double(i) * 0.05)
+                driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+                if driver.behaviour != .perched { break }
+                if predicate(driver) { return (sim, driver, t) }
+            }
+        }
+        return nil
+    }
+
+    @Test func perchedCocoWalksToWindowCornerNibblesAndReturnsToSafeSpan() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        let window = Perch(id: 101,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           unoccludedTopSpans: [200...700],
+                           isApplicationWindow: true)
+
+        let started = try #require(
+            try reachPerchedFrame(on: window, matching: { $0.frame.name.hasPrefix("walk_") }),
+            "expected Coco to walk along the top rim toward a corner"
+        )
+        let driver = started.driver
+
+        var sawNibble = false
+        var sawReturnWalk = false
+        var returnedToSafeIdle = false
+        var nibbleFacingRight: Bool?
+        var nibbleOriginX: Double?
+        var nibbleChipBursts = 0
+        var maxRunStepX = 0.0
+        driver.onNibble = { nibbleChipBursts += 1 }
+
+        var lastX = driver.position.x
+        for i in 1...1000 {
+            let t = started.time.addingTimeInterval(Double(i) * 0.05)
+            driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+            if driver.behaviour != .perched { break }
+            let name = driver.frame.name
+            if !sawNibble && name.hasPrefix("walk_") {
+                maxRunStepX = max(maxRunStepX, abs(driver.position.x - lastX))
+            }
+            lastX = driver.position.x
+            if name.hasPrefix("perch_nibble_") {
+                sawNibble = true
+                nibbleFacingRight = driver.facingRight
+                nibbleOriginX = driver.position.x
+                #expect(abs(driver.position.y - 400) < 3.0)
+            } else if sawNibble && name.hasPrefix("walk_") {
+                sawReturnWalk = true
+            } else if sawNibble && (name == "idle" || name.hasPrefix("blink_")) {
+                if window.supportsFoot(driver.bodyCentre.x, allowFullTopEdge: false) {
+                    returnedToSafeIdle = true
+                    break
+                }
+            }
+        }
+
+        #expect(maxRunStepX >= 4.0, "expected Coco to run briskly toward the corner (~4.75 pt per 0.05s tick)")
+        #expect(sawNibble, "expected Coco to play perch_nibble frames at the window corner")
+        #expect(nibbleChipBursts >= 3, "expected repeated chip particle bursts while aggressively nibbling")
+        #expect(sawReturnWalk, "expected Coco to walk back inward off the corner")
+        #expect(returnedToSafeIdle, "expected Coco to return to perched idle on the safe span")
+        #expect(!ParticleField.matrix(for: .chip).isEmpty)
+        #expect(driver.nibbleSource.y > Double(Canvas.particleHeadroom))
+
+        // Verify beak-to-corner alignment on whichever corner she picked (within chomp shake range).
+        let facing = try #require(nibbleFacingRight as Bool?)
+        let originX = try #require(nibbleOriginX)
+        let box = try fixture("perch_nibble_1").drawnBounds
+        if facing {
+            let beakWorldX = originX + Double(box.maxX) - 8.0
+            #expect(abs(beakWorldX - (700.0 - 4.0)) < 4.5,
+                    "right-corner beak at \(beakWorldX) should align with window.maxX - 4")
+        } else {
+            let beakWorldX = originX + Double(Canvas.width) - (Double(box.maxX) - 8.0)
+            #expect(abs(beakWorldX - (200.0 + 4.0)) < 4.5,
+                    "left-corner beak at \(beakWorldX) should align with window.minX + 4")
+        }
+    }
+
+    @Test func cornerNibbleSkipsOccludedCornerAndOnlyUsesClearCorner() throws {
+        // Left corner (200..<292) occluded by another window; only the right corner (..700) is clear.
+        let rightOnlyWindow = Perch(id: 102,
+                                    frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                                    exposedTopSpans: [292...664],
+                                    unoccludedTopSpans: [292...700],
+                                    isApplicationWindow: true)
+        let hit = try #require(
+            try reachPerchedFrame(on: rightOnlyWindow,
+                                  matching: { $0.frame.name.hasPrefix("perch_nibble_") }),
+            "expected Coco to pick the unoccluded right corner"
+        )
+        #expect(hit.driver.facingRight, "Coco must only nibble the unoccluded right corner")
+
+        // Off-screen left corner (window.minX = -120 on screen 0..1000): only the on-screen right corner is picked.
+        let offscreenLeftWindow = Perch(id: 109,
+                                        frame: CGRect(x: -120, y: 100, width: 600, height: 300),
+                                        exposedTopSpans: [48...444],
+                                        unoccludedTopSpans: [0...480],
+                                        isApplicationWindow: true)
+        let offscreenHit = try #require(
+            try reachPerchedFrame(on: offscreenLeftWindow,
+                                  timeOffset: 1500,
+                                  matching: { $0.frame.name.hasPrefix("perch_nibble_") }),
+            "expected Coco to pick the on-screen right corner when left corner is off-screen"
+        )
+        #expect(offscreenHit.driver.facingRight, "Coco must skip an off-screen left corner")
+
+        // Both corners occluded: never nibbles.
+        let bothOccluded = Perch(id: 103,
+                                 frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                                 exposedTopSpans: [292...664],
+                                 unoccludedTopSpans: [292...664],
+                                 isApplicationWindow: true)
+        let occludedHit = try reachPerchedFrame(on: bothOccluded,
+                                                maxTrials: 5,
+                                                matching: { $0.frame.name.hasPrefix("perch_nibble_") })
+        #expect(occludedHit == nil, "Coco must not nibble when both corners are occluded")
+    }
+
+    @Test func resizingOrOccludingCornerDuringWalkOrNibbleTriggersFall() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        let window = Perch(id: 104,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           unoccludedTopSpans: [200...700],
+                           isApplicationWindow: true)
+
+        // 1. Shrinking the nibbled corner edge triggers `.falling`.
+        let nibbling = try #require(
+            try reachPerchedFrame(on: window, matching: { $0.frame.name.hasPrefix("perch_nibble_") }),
+            "expected Coco to reach nibbling phase"
+        )
+        let resizedFrame = nibbling.driver.facingRight
+            ? CGRect(x: 200, y: 100, width: 480, height: 300)
+            : CGRect(x: 220, y: 100, width: 480, height: 300)
+        nibbling.driver.availablePerches = [
+            Perch(id: 104,
+                  frame: resizedFrame,
+                  exposedTopSpans: [Double(resizedFrame.minX + 92)...Double(resizedFrame.maxX - 36)],
+                  unoccludedTopSpans: [Double(resizedFrame.minX)...Double(resizedFrame.maxX)],
+                  isApplicationWindow: true)
+        ]
+        nibbling.driver.tick(dt: 0.05, now: nibbling.time.addingTimeInterval(0.05),
+                             cursor: farCursor, screen: screen)
+        #expect(nibbling.driver.behaviour == .falling,
+                "resizing the nibbled corner away must trigger .falling")
+
+        // 2. Covering the targeted corner mid-walk (even before Coco's feet reach it) triggers `.falling`.
+        let walking = try #require(
+            try reachPerchedFrame(on: window, timeOffset: 2500,
+                                  matching: { $0.frame.name.hasPrefix("walk_") }),
+            "expected Coco to start walking toward a corner"
+        )
+        let occludedSpans: [ClosedRange<Double>] = walking.driver.facingRight
+            ? [200...660] // right corner covered by an overlapping window
+            : [240...700] // left corner covered by an overlapping window
+        walking.driver.availablePerches = [
+            Perch(id: 104,
+                  frame: window.frame,
+                  exposedTopSpans: window.exposedTopSpans,
+                  unoccludedTopSpans: occludedSpans,
+                  isApplicationWindow: true)
+        ]
+        walking.driver.tick(dt: 0.05, now: walking.time.addingTimeInterval(0.05),
+                            cursor: farCursor, screen: screen)
+        #expect(walking.driver.behaviour == .falling,
+                "occluding the targeted corner during walk-to-corner must trigger .falling")
+    }
+
+    @Test func cursorApproachingCornerInterruptsNibbleAndWaryCalmDownWalksBackSafely() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        let window = Perch(id: 105,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           unoccludedTopSpans: [200...700],
+                           isApplicationWindow: true)
+
+        // 1. Cursor entering personalSpace immediately takes off from the corner.
+        let nibbling = try #require(
+            try reachPerchedFrame(on: window, matching: { $0.frame.name.hasPrefix("perch_nibble_") }),
+            "expected Coco to reach nibbling phase"
+        )
+        nibbling.driver.tick(dt: 0.05, now: nibbling.time.addingTimeInterval(0.05),
+                             cursor: nibbling.driver.bodyCentre, screen: screen)
+        #expect(nibbling.driver.behaviour == .perchTakeoff,
+                "moving the cursor onto a nibbling Coco must make her take off")
+
+        // 2. Cursor entering wary zone then backing away lets her calmly walk back onto the safe span.
+        let waryCase = try #require(
+            try reachPerchedFrame(on: window, timeOffset: 2500,
+                                  matching: { $0.frame.name.hasPrefix("perch_nibble_") }),
+            "expected Coco to reach nibbling phase"
+        )
+        let waryCursor = CGPoint(x: waryCase.driver.bodyCentre.x,
+                                 y: waryCase.driver.bodyCentre.y + 150)
+        waryCase.driver.tick(dt: 0.05, now: waryCase.time.addingTimeInterval(0.05),
+                             cursor: waryCursor, screen: screen)
+        #expect(waryCase.driver.behaviour == .wary)
+
+        var fell = false
+        var recoveredWithoutFalling = false
+        for j in 1...140 {
+            waryCase.driver.tick(dt: 0.05,
+                                 now: waryCase.time.addingTimeInterval(0.05 + Double(j) * 0.05),
+                                 cursor: farCursor, screen: screen)
+            if waryCase.driver.behaviour == .falling { fell = true; break }
+            if waryCase.driver.behaviour == .perched
+                && (waryCase.driver.frame.name == "idle" || waryCase.driver.frame.name.hasPrefix("blink_"))
+                && window.supportsFoot(waryCase.driver.bodyCentre.x, allowFullTopEdge: false) {
+                recoveredWithoutFalling = true
+                break
+            }
+        }
+        #expect(!fell, "calming down from wary at a corner must not make Coco fall")
+        #expect(recoveredWithoutFalling, "expected wary Coco at a corner to calm down and walk back safely")
+    }
+
+    @Test func sleepTriggeredAtLeftCornerSettlesCalmlyWithoutFalseStartle() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        // Only the left corner is unoccluded so Coco is guaranteed to nibble outside exposedTopSpans.
+        let leftOnlyWindow = Perch(id: 108,
+                                   frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                                   exposedTopSpans: [292...664],
+                                   unoccludedTopSpans: [200...664],
+                                   isApplicationWindow: true)
+        let nibbling = try #require(
+            try reachPerchedFrame(on: leftOnlyWindow,
+                                  matching: { $0.frame.name.hasPrefix("perch_nibble_") }),
+            "expected Coco to nibble the left corner"
+        )
+        #expect(!nibbling.driver.facingRight)
+
+        let startY = nibbling.driver.position.y
+        nibbling.sim.putToSleep(at: nibbling.time)
+
+        var reachedSleep = false
+        var startledUpward = false
+        for i in 1...120 {
+            nibbling.driver.tick(dt: 0.05, now: nibbling.time.addingTimeInterval(Double(i) * 0.05),
+                                 cursor: farCursor, screen: screen)
+            if nibbling.driver.position.y > startY + 20 { startledUpward = true }
+            if nibbling.driver.behaviour == .sleeping { reachedSleep = true; break }
+        }
+        #expect(!startledUpward, "falling asleep at the left corner must not falsely startle Coco upward")
+        #expect(reachedSleep, "expected Coco to settle cleanly into sleep")
+    }
+
+    @Test func sadCocoNibblesCornersOutOfSpiteWhileDrowsyCocoDoesNot() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+        let window = Perch(id: 106,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           unoccludedTopSpans: [200...700],
+                           isApplicationWindow: true)
+
+        // Sad Coco still runs over and aggressively nibbles corners out of spite/restlessness.
+        var sadNibbled = false
+        for trial in 0..<6 {
+            var sadState = SavedState.fresh(now: now)
+            sadState.needs.affection = 10
+            let sadDriver = try makeDriver(Simulation(state: sadState), withPerchNibble: true)
+            let base = now.addingTimeInterval(Double(trial) * 200)
+            dropOntoWindow(sadDriver, window: window, at: base)
+            for i in 0..<800 {
+                sadDriver.tick(dt: 0.05, now: base.addingTimeInterval(3 + Double(i) * 0.05),
+                               cursor: farCursor, screen: screen)
+                if sadDriver.frame.name.hasPrefix("perch_nibble_") {
+                    sadNibbled = true
+                    break
+                }
+            }
+            if sadNibbled { break }
+        }
+        #expect(sadNibbled, "sad Coco should still nibble window corners out of spite")
+
+        // Drowsy Coco (running out of energy before sleep) stays still and does not nibble.
+        var drowsyState = SavedState.fresh(now: now)
+        drowsyState.needs.energy = 24
+        let drowsyDriver = try makeDriver(Simulation(state: drowsyState), withPerchNibble: true)
+        dropOntoWindow(drowsyDriver, window: window, at: now)
+        var drowsyNibbled = false
+        for i in 0..<800 {
+            drowsyDriver.tick(dt: 0.05, now: now.addingTimeInterval(3 + Double(i) * 0.05),
+                              cursor: farCursor, screen: screen)
+            if drowsyDriver.frame.name.hasPrefix("perch_nibble_") { drowsyNibbled = true }
+        }
+        #expect(!drowsyNibbled, "drowsy Coco should not nibble window corners")
+    }
+
+    @Test func perchesFullEdgeValidationSupportsCornersWhileRespectingOcclusion() {
+        let clearPerch = Perch(id: 107,
+                               frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                               exposedTopSpans: [292...664],
+                               unoccludedTopSpans: [200...700],
+                               isApplicationWindow: true)
+
+        // Near left corner (x = 245): outside exposedTopSpans, inside unoccludedTopSpans.
+        #expect(Perches.validate(perchID: 107, footX: 245, expectedTopY: 400,
+                                 allowFullTopEdge: false, in: [clearPerch]) == nil)
+        #expect(Perches.validate(perchID: 107, footX: 245, expectedTopY: 400,
+                                 allowFullTopEdge: true, in: [clearPerch]) != nil)
+
+        // Occluder covering the left corner trims unoccluded spans cleanly, and validation rejects it.
+        let occluder = CGRect(x: 150, y: 360, width: 100, height: 100) // covers x = 150..250 (+18 padding -> 268)
+        let spans = Perches.subtractOccluders(from: 200...700, edgeY: 400,
+                                              occluders: [occluder], minSpanWidth: 20)
+        #expect(spans.count == 1)
+        #expect(spans[0].lowerBound >= 268 && spans[0].upperBound == 700)
+
+        let occludedPerch = Perch(id: 107,
+                                  frame: clearPerch.frame,
+                                  exposedTopSpans: clearPerch.exposedTopSpans,
+                                  unoccludedTopSpans: spans,
+                                  isApplicationWindow: true)
+        #expect(Perches.validate(perchID: 107, footX: 245, expectedTopY: 400,
+                                 allowFullTopEdge: true, in: [occludedPerch]) == nil)
+        #expect(!occludedPerch.isTopPathUnoccluded(from: 400, to: 204))
+        #expect(occludedPerch.isTopPathUnoccluded(from: 400, to: 696))
+    }
+
+    @Test func interruptionMidShakeRestoresExactRimHeightAndPriorSingleEdgeResizeDoesNotFalseFall() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        // 1. Mid-shake interruption at the right corner (already inside exposedTopSpans) must snap
+        // position.y back to perch.topY rather than leaving Coco sunk into the rim.
+        let rightOnly = Perch(id: 110,
+                              frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                              exposedTopSpans: [292...664],
+                              unoccludedTopSpans: [292...700],
+                              isApplicationWindow: true)
+        let midShake = try #require(
+            try reachPerchedFrame(on: rightOnly,
+                                  matching: { $0.frame.name.hasPrefix("perch_nibble_") && $0.position.y < 399.8 }),
+            "expected Coco to be mid-shake while nibbling the right corner"
+        )
+        let waryCursor = CGPoint(x: midShake.driver.bodyCentre.x,
+                                 y: midShake.driver.bodyCentre.y + 150)
+        midShake.driver.tick(dt: 0.05, now: midShake.time.addingTimeInterval(0.05),
+                             cursor: waryCursor, screen: screen)
+        #expect(midShake.driver.behaviour == .wary)
+        #expect(abs(midShake.driver.position.y - 400.0) < 0.01,
+                "wary interruption mid-shake must restore exact rim height, got \(midShake.driver.position.y)")
+
+        // Calm down back to perched idle on the right corner: still cleanly at y = 400.
+        midShake.driver.tick(dt: 0.05, now: midShake.time.addingTimeInterval(0.10),
+                             cursor: farCursor, screen: screen)
+        #expect(midShake.driver.behaviour == .perched)
+        #expect(abs(midShake.driver.position.y - 400.0) < 0.01)
+
+        // 2. Resizing only the right edge while Coco is peacefully perched, then later nibbling
+        // that newly resized right corner, must NOT trigger a false `.falling` from stale edges.
+        let initialWindow = Perch(id: 111,
+                                  frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                                  exposedTopSpans: [292...664],
+                                  unoccludedTopSpans: [292...700],
+                                  isApplicationWindow: true)
+        let resizedRightWindow = Perch(id: 111,
+                                       frame: CGRect(x: 200, y: 100, width: 540, height: 300),
+                                       exposedTopSpans: [292...704],
+                                       unoccludedTopSpans: [292...740],
+                                       isApplicationWindow: true)
+        var nibbledResizedCorner = false
+        var fellFalsely = false
+        for trial in 0..<8 {
+            let sim = Simulation(state: .fresh(now: now))
+            let driver = try makeDriver(sim, withPerchNibble: true)
+            let base = now.addingTimeInterval(3000 + Double(trial) * 200)
+            dropOntoWindow(driver, window: initialWindow, at: base)
+            guard driver.behaviour == .perched else { continue }
+
+            // Grow the right edge by +40 pt while Coco sits calmly near the middle.
+            driver.availablePerches = [resizedRightWindow]
+            for i in 0..<1200 {
+                let t = base.addingTimeInterval(3 + Double(i) * 0.05)
+                driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
+                if driver.behaviour == .falling { fellFalsely = true; break }
+                if driver.behaviour != .perched { break }
+                if driver.frame.name.hasPrefix("perch_nibble_") {
+                    nibbledResizedCorner = true
+                    break
+                }
+            }
+            if nibbledResizedCorner || fellFalsely { break }
+        }
+        #expect(!fellFalsely, "a prior single-edge resize must not cause a false fall when nibbling that corner")
+        #expect(nibbledResizedCorner, "expected Coco to successfully nibble the newly resized right corner")
     }
 }

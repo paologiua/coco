@@ -72,6 +72,8 @@ SHEETS = {
                           names=[f"perch_takeoff_{i}" for i in range(3)], hard_alpha=True),
     "perch_preen": dict(rows=2, anchor="perch",
                         names=[f"perch_preen_{i}" for i in range(4)], hard_alpha=True),
+    "perch_nibble": dict(rows=2, anchor="perch", ref_index=0,
+                         names=[f"perch_nibble_{i}" for i in range(4)], hard_alpha=True),
     # Slipping & tumbling when a perched window moves out from under her, then catching air.
     "fall": dict(rows=2, anchor="air",
                  names=[f"fall_{i}" for i in range(4)], hard_alpha=True),
