@@ -355,11 +355,11 @@ final class BehaviourDriver {
         }
     }
 
-    init(sim: Simulation, sprites: SpriteSet, canvasSize: CGSize, scale: Int, start: CGPoint) {
+    init(sim: Simulation, sprites: SpriteSet, canvasSize: CGSize, scale: Double, start: CGPoint) {
         self.sim = sim
         self.sprites = sprites
         self.canvasSize = canvasSize
-        self.scale = Double(scale)
+        self.scale = scale
         self.position = start
         // Built from the mood she loads with, not from a hardcoded happy idle: at
         // launch she never passes through a transition, so nothing else would set it.
@@ -403,10 +403,13 @@ final class BehaviourDriver {
         return originX + x * scale
     }
 
+    /// Points from the window's bottom edge up to the line her feet stand on.
+    var floorOffset: Double { Double(Canvas.floorMargin) * scale }
+
     var bodyCentre: CGPoint {
         let centre = sprites.idle.drawnCentre
         return CGPoint(x: centreX(forOriginX: position.x, facingRight: facingRight),
-                       y: position.y - Double(Canvas.floorMargin)
+                       y: position.y - floorOffset
                           + (Double(Canvas.height) - centre.y) * scale)
     }
 
@@ -428,7 +431,7 @@ final class BehaviourDriver {
         let box = sprites.idle.drawnBounds
         let stage = Double(Canvas.stageHeight)
         let sky = Double(Canvas.particleHeadroom)
-        let floor = Double(Canvas.floorMargin)
+        let floor = floorOffset
         // Distance from the window's bottom edge up to her head and to her feet.
         let toHead = (stage - sky - box.minY) * scale
         let toFeet = (stage - sky - box.maxY) * scale
@@ -487,7 +490,7 @@ final class BehaviourDriver {
     /// Where to actually put the window: simply where she is.
     var displayPosition: CGPoint {
         CGPoint(x: position.x.rounded(),
-                y: (position.y - Double(Canvas.floorMargin)).rounded())
+                y: (position.y - floorOffset).rounded())
     }
 
     // MARK: - Tick
@@ -1464,7 +1467,10 @@ final class BehaviourDriver {
             if fall.elapsedInPhase >= 0.18 {
                 fall.phase = .dropping
                 fall.elapsedInPhase = 0
-                if sprites.fall.count >= 3 {
+                if sprites.fall.count >= 8 {
+                    let dropFrames = Array(sprites.fall[1...5])
+                    animator.play(Clip(frames: dropFrames, fps: 10, loops: true))
+                } else if sprites.fall.count >= 3 {
                     animator.play(Clip(frames: [sprites.fall[1], sprites.fall[2]], fps: 12, loops: true))
                 } else if !sprites.struggle.isEmpty {
                     animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
@@ -1489,7 +1495,10 @@ final class BehaviourDriver {
             if dropped >= fall.targetDropDistance || nearFloor || fall.elapsedInPhase >= 0.72 {
                 fall.phase = .recovering
                 fall.elapsedInPhase = 0
-                if let catchFrame = sprites.fall.last {
+                if sprites.fall.count >= 8 {
+                    let catchFrames = [sprites.fall[6], sprites.fall[7]]
+                    animator.play(Clip(frames: catchFrames, fps: 8.5, loops: false))
+                } else if let catchFrame = sprites.fall.last {
                     animator.play(.still(catchFrame))
                 } else {
                     animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
@@ -1733,7 +1742,16 @@ final class BehaviourDriver {
     }
 
     private func playPreenClip() {
-        animator.play(Clip(frames: sprites.perchPreen, fps: 5.5, loops: false))
+        let frames: [Sprite]
+        if sprites.perchPreen.count >= 4 {
+            frames = [sprites.perchPreen[0], sprites.perchPreen[1],
+                      sprites.perchPreen[2], sprites.perchPreen[1],
+                      sprites.perchPreen[2], sprites.perchPreen[1],
+                      sprites.perchPreen[0], sprites.perchPreen[3]]
+        } else {
+            frames = sprites.perchPreen
+        }
+        animator.play(Clip(frames: frames, fps: 6.5, loops: false))
     }
 
     private func makeStretchClip() -> Clip {
@@ -1989,7 +2007,9 @@ final class BehaviourDriver {
     func land(on bird: CGRect) {
         position = CGPoint(
             x: bird.midX - sprites.idle.drawnCentre.x * scale,
-            y: bird.minY + Double(Canvas.floorMargin) - sprites.idle.drawnBounds.minY * scale)
+            // drawnBounds runs top-down, so the gap under her feet is height - maxY.
+            y: bird.minY + floorOffset
+               - (Double(Canvas.height) - sprites.idle.drawnBounds.maxY) * scale)
     }
 
     /// Let go: if released near a visible window's top edge, glide onto it and keep the

@@ -62,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var ticks = 0
     private var runningHz = AppDelegate.awakeHz
     private var scale = AppDelegate.defaultScale
+    /// Points per canvas pixel: the 1x/2x/3x setting times the base grain.
+    private var renderScale: CGFloat { CGFloat(scale) * Canvas.pointsPerPixel }
     /// Points per pixel for the things that are NOT Coco. They are drawn at a coarser
     /// grain than she is on purpose: at one point per pixel they would be specks.
     static let propScale = 3
@@ -186,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let perchPreen = sequence("perch_preen", 4) ?? []
         let perchNibble = sequence("perch_nibble", 4) ?? []
         let perchTakeoff = sequence("perch_takeoff", 3) ?? []
-        let fall = sequence("fall", 4) ?? []
+        let fall = sequence("fall", 8) ?? sequence("fall", 4) ?? []
         let wary = sequence("wary", 4) ?? []
         let stretch = sequence("stretch", 4) ?? []
         let fluff = sequence("fluff", 4) ?? []
@@ -220,10 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var keepPosition: CGPoint?
 
     private func buildPanel() {
-        panel = CocoPanel(scale: scale)
+        panel = CocoPanel(scale: renderScale)
         view = SpriteView(frame: panel.contentLayoutRect)
         view.autoresizingMask = [.width, .height]
-        view.scale = CGFloat(scale)
+        view.scale = renderScale
         view.onPress = { [weak self] in self?.beginDrag() }
         view.onDragTo = { [weak self] location in self?.dragTo(location) }
         view.onRelease = { [weak self] wasClick in self?.endDrag(wasClick: wasClick) }
@@ -233,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let start = keepPosition ?? CGPoint(x: screen.maxX - panel.frame.width - 60,
                                             y: screen.minY + 10)
         driver = BehaviourDriver(sim: sim, sprites: sprites,
-                                 canvasSize: panel.frame.size, scale: scale, start: start)
+                                 canvasSize: panel.frame.size, scale: Double(renderScale), start: start)
         driver.onWaryAlert = { [weak self] in
             guard let self else { return }
             self.particles.emit(.wary, at: self.emissionPoint)
@@ -997,7 +999,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             panel.ignoresMouseEvents = true
             return
         }
-        let s = CGFloat(scale)
+        let s = renderScale
         var x = Int((mouse.x - frame.minX) / s)
         // Stage rows run top-down, and the sprite starts below the particle headroom.
         let y = Int((frame.maxY - mouse.y) / s) - Canvas.particleHeadroom
@@ -1037,7 +1039,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let origin = NSPoint(x: mouse.x - offset.width, y: mouse.y - offset.height)
         // The driver thinks in feet, the window in frames, and they differ by the
         // margin kept below her for wingtips.
-        driver.dragged(to: CGPoint(x: origin.x, y: origin.y + Double(Canvas.floorMargin)))
+        driver.dragged(to: CGPoint(x: origin.x, y: origin.y + driver.floorOffset))
         panel.setFrameOrigin(origin)
     }
 

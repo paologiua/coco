@@ -3,12 +3,13 @@ import AppKit
 /// The window Coco lives in: borderless, transparent, above everything, and
 /// incapable of taking focus from whatever the human is actually doing.
 final class CocoPanel: NSPanel {
-    let scale: Int
+    /// Points per canvas pixel.
+    let scale: CGFloat
 
-    init(scale: Int) {
+    init(scale: CGFloat) {
         self.scale = scale
-        let width = CGFloat(Canvas.width * scale)
-        let height = CGFloat(Canvas.stageHeight * scale)
+        let width = (CGFloat(Canvas.width) * scale).rounded()
+        let height = (CGFloat(Canvas.stageHeight) * scale).rounded()
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                    styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered,

@@ -6,6 +6,11 @@ wing motion, silhouette, shading, and the birthday party hat stay pixel-identica
 the rest of Coco's sheet while adding a clear open-beak snap and happy mid-air chew.
 
     scripts/make-air-catch-sprites.py
+
+Only the `_hat` twins are built here now. The plain `air_catch_0..3` frames were
+redrawn by hand on the 43x34 art grid against the new `perch_land_0` / `fly_0` /
+`fly_2`, and this script would overwrite them with the old painted-over version,
+so it leaves them alone. Its coordinates still match the old hatted flight sprites.
 """
 from PIL import Image
 
@@ -150,7 +155,7 @@ def build_frame(src_path, dst_path, eye_xy, beak_xy, mode):
 
 def main():
     for idx, src, eye_xy, beak_xy, mode in SPECS:
-        for suffix in ("", "_hat"):
+        for suffix in ("_hat",):
             build_frame(
                 f"Assets/Sprites/{src}{suffix}.png",
                 f"Assets/Sprites/air_catch_{idx}{suffix}.png",

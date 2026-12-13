@@ -499,12 +499,12 @@ struct BehaviourTests {
         driver.land(on: bird)
 
         // Where her drawn pixels now sit on screen. The canvas is bottom-aligned in the
-        // taller stage, and `drawnBounds` is measured from its floor up, so the band
-        // under her feet adds straight onto the window origin.
+        // taller stage, and `drawnBounds` runs top-down from the canvas ceiling, so the
+        // gap under her feet is the canvas height minus the box's bottom edge.
         let origin = driver.displayPosition
         let box = driver.sprites.idle.drawnBounds
         let landed = CGRect(x: origin.x + box.minX,
-                            y: origin.y + box.minY,
+                            y: origin.y + Double(Canvas.height) - box.maxY,
                             width: box.width, height: box.height)
 
         #expect(abs(landed.midX - bird.midX) <= 1)
@@ -1824,9 +1824,9 @@ struct BehaviourTests {
         #expect(game.groundPecks == 1)
     }
 
-    /// Regression test: real 208x168 sprites produce `originBounds.y.lowerBound < screen.minY`
-    /// (`screen.minY - 34` for `idle.png`), which used to let `interactionTarget` pull Coco's
-    /// feet below the Dock when chasing or landing beside a fallen berry.
+    /// Regression test: with real 208x168 sprites `originBounds.y.lowerBound` reaches down to
+    /// `screen.minY` (her feet on the very bottom edge), which used to let `interactionTarget`
+    /// pull Coco's feet below the Dock when chasing or landing beside a fallen berry.
     @Test func fallenBerryNeverPullsCocoBelowTheDock() throws {
         let sim = Simulation(state: .fresh(now: now))
         let dockScreen = CGRect(x: 0, y: 80, width: 1000, height: 720)
@@ -1858,7 +1858,7 @@ struct BehaviourTests {
                                                         height: Double(Canvas.stageHeight)),
                                      scale: 1,
                                      start: CGPoint(x: 100, y: dockScreen.minY))
-        #expect(driver.originBounds(in: dockScreen).y.lowerBound < dockScreen.minY)
+        #expect(driver.originBounds(in: dockScreen).y.lowerBound <= dockScreen.minY)
 
         driver.isWatchingForToss = true
         var game = SeedCatchGame()

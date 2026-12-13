@@ -18,6 +18,13 @@ enum Canvas {
     ///
     /// Wider than tall because of the wings: a spread wingbeat is 148 points across
     /// and 120 tall, and this leaves a little margin around the widest of them.
+    /// Points per canvas pixel at the 1x setting. The art is drawn on a grid of 2x2
+    /// canvas pixels, so 1.25 puts each art pixel at 2.5 points: five device pixels on
+    /// a Retina display, a whole number, so the blocks stay crisp with nearest-neighbour
+    /// drawing. It also keeps her the size she was before the sprites were redrawn on
+    /// an exact grid (the old ones came out at about 2.44 points per art pixel).
+    static let pointsPerPixel = 1.25
+
     static let width = 208
     static let height = 168
     static let size = NSSize(width: width, height: height)
@@ -126,15 +133,22 @@ struct Sprite {
             ctx.interpolationQuality = .none
             // Bottom-anchored and horizontally centred. CGContext is bottom-up, so
             // y = 0 is the canvas floor. A source already canvas-sized lands exactly.
-            let x = (w - cg.width) / 2
-            ctx.draw(cg, in: CGRect(x: x, y: 0, width: cg.width, height: cg.height))
+            // Measured in POINTS, not in the bitmap's pixels: an image drawn with
+            // lockFocus on a Retina Mac is backed at 2x, and placing that bitmap at its
+            // pixel size put a 416-wide drawing on a 208-wide canvas.
+            let pw = Int(source.size.width.rounded()), ph = Int(source.size.height.rounded())
+            let x = (w - pw) / 2
+            ctx.draw(cg, in: CGRect(x: x, y: 0, width: pw, height: ph))
             composed = ctx.makeImage()
 
             let bytes = buffer.bindMemory(to: UInt8.self)
             for y in 0..<h {
                 for x in 0..<w {
-                    // Flip: buffer row 0 is the canvas floor, mask row 0 is its ceiling.
-                    mask[y * w + x] = bytes[((h - 1 - y) * w + x) * 4 + 3] > 127
+                    // No flip. CGContext DRAWS bottom-up, but a bitmap context still
+                    // stores its rows top-down: buffer row 0 is the canvas ceiling, the
+                    // same as mask row 0. Flipping here mirrored the hit mask, so she
+                    // could only be grabbed in the empty air above her head.
+                    mask[y * w + x] = bytes[(y * w + x) * 4 + 3] > 127
                 }
             }
         }
