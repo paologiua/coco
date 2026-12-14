@@ -34,7 +34,11 @@ final class ParticleField {
     /// Three, not five. Five was chosen while every mark was still collapsing into a
     /// solid square nine points across; once the cells were spaced properly a Z came
     /// out at 25 points, nearly three times the blob it replaced, and shouted.
-    static let pip = 3
+    ///
+    /// Two and a half, not three: one art pixel of Coco herself (2 canvas pixels at
+    /// `Canvas.pointsPerPixel`), so the marks share her pixel grid and stay crisp on
+    /// Retina. At three they read as a size larger than the bird that emitted them.
+    static let pip: Double = 2 * Canvas.pointsPerPixel
 
     private var queue: [(kind: Kind, origin: CGPoint)] = []
     private var queueClock = 0.0
@@ -78,7 +82,7 @@ final class ParticleField {
         // Distances are in stage points, and a point used to be half a pixel: these
         // were written when the stage was drawn at 2x, so at 1x every mark drifted half
         // as far and half as fast beside a Coco who had grown. They scale with the pip.
-        let unit = Double(ParticleField.pip)
+        let unit = ParticleField.pip
         let spec = Self.style(for: kind, unit: unit)
         // Scattered rather than identical: marks emitted from one point with one
         // velocity stack into a single thick mark and read as a rendering fault.
@@ -129,7 +133,7 @@ final class ParticleField {
         zzzClock += dt
         if zzzClock >= 1.4 {
             zzzClock = 0
-            emit(.zzz, at: point, drift: Double(Self.pip))
+            emit(.zzz, at: point, drift: Self.pip)
         }
     }
 

@@ -36,6 +36,8 @@ final class BehaviourDriver {
     private static let cornerBeakInset = 4.0
     /// Startled and on foot. Fast enough to read as alarm, slow enough to follow.
     private static let runSpeed = 105.0
+    /// Walk-cycle cadence while running; see `enter(.walking)`.
+    static let runFps = 16.0
     private static let flySpeed = 150.0
     /// Agile burst speed used when darting after a tossed seed in mid-air.
     private static let fastFlySpeed = SeedCatchGame.chaseSpeed
@@ -442,12 +444,15 @@ final class BehaviourDriver {
         return (loX...hiX, loY...hiY)
     }
 
-    /// Beside her head, in stage pixels, for particles to rise from.
+    /// Just above her head, in stage pixels, for particles to rise from.
+    /// A few pixels clear of the crown rather than level with it: once the alpha mask
+    /// (and so `drawnBounds`) stopped being flipped, starting level with the crown put
+    /// the marks over her face instead of above it.
     var emissionPoint: CGPoint {
         let box = sprites.idle.drawnBounds
         let head = box.maxX - box.width * 0.17
         let x = facingRight ? head : Double(Canvas.width) - head
-        return CGPoint(x: x, y: Double(Canvas.particleHeadroom) + box.minY + 3)
+        return CGPoint(x: x, y: Double(Canvas.particleHeadroom) + box.minY - 6)
     }
 
     /// The band above her head that birthday confetti falls from, in stage pixels.
@@ -1883,7 +1888,10 @@ final class BehaviourDriver {
                 : (isDrowsy ? Double.random(in: 5...10) : Double.random(in: 2...6))
             rest(for: restDuration)
         case .walking:
-            playWalkClip()
+            // Running covers three times the ground of a walk (105 vs 34 pt/s); at the
+            // walking cadence her feet skated. Double-time legs read as a scamper
+            // without turning four frames into a blur.
+            playWalkClip(fps: running ? Self.runFps : 8.0)
         case .flying, .perchingApproach:
             animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
         case .perched:
@@ -1937,8 +1945,19 @@ final class BehaviourDriver {
         restingDrowsy = drowsy
     }
 
+    /// All four frames, in the order 0-2-3-1: feet planted, back foot peeling off,
+    /// front foot lifting, front foot reaching forward, then planted again. Every frame
+    /// differs from the one before it; 1 and 3 are both "front foot up", so any order
+    /// that puts them side by side reads as a repeated frame.
+    /// The old art closed its cycle on a fourth frame that rocked her backwards, so
+    /// only three were played; with the new art that dropped a step from the stride.
+    static let walkOrder = [0, 2, 3, 1]
+
     private func playWalkClip(fps: Double = 8.0) {
-        animator.play(Clip(frames: Array(sprites.walk.prefix(3)), fps: fps, loops: true))
+        let frames = sprites.walk.count == 4
+            ? Self.walkOrder.map { sprites.walk[$0] }
+            : sprites.walk
+        animator.play(Clip(frames: frames, fps: fps, loops: true))
     }
 
     private func playRestingClip() {

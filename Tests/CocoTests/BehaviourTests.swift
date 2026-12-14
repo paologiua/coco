@@ -236,7 +236,7 @@ struct BehaviourTests {
                 "still on \(driver.frame.name) after stopping")
     }
 
-    @Test func walkUsesThreeFramesAndAlwaysRestarts() throws {
+    @Test func walkStepsOnBothFeet() throws {
         let sim = Simulation(state: .fresh(now: now))
         let driver = try makeDriver(sim)
         driver.moveTo(CGPoint(x: 400, y: screen.minY))
@@ -246,8 +246,8 @@ struct BehaviourTests {
                         cursor: CGPoint(x: -5000, y: -5000), screen: screen)
             if driver.behaviour == .walking { seen.insert(driver.frame.name) }
         }
-        #expect(seen.contains("walk_0"))
-        #expect(!seen.contains("walk_3"), "the closing frame is deliberately unused")
+        #expect(seen.isSuperset(of: ["walk_0", "walk_1", "walk_2", "walk_3"]),
+                "both steps of the cycle are played, saw \(seen.sorted())")
     }
 
     @Test func corneredAgainstAnEdgeSheFleesPastTheHand() throws {
