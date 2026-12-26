@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coco Animation &amp; Hat Studio</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>Coco Animation &amp; Hat Studio</h1>
+      </div>
+      <span id="serverBadge" class="pill pill-muted">Verifica server…</span>
+      <span id="saveStateBadge" class="pill pill-muted">Pronto</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnSaveDisk" class="btn btn-primary" title="Salva hat-anchors.json e review.json in tools/animation-studio/data/">
+        Salva su disco
+      </button>
+      <button id="btnExportHats" class="btn" title="Scarica hat-anchors.json pronto per Swift">
+        Esporta cappelli JSON
+      </button>
+      <label class="btn btn-file" title="Importa un file hat-anchors.json esistente">
+        Importa JSON
+        <input id="inputImportJson" type="file" accept=".json,application/json" hidden />
+      </label>
+      <button id="btnCopyReport" class="btn btn-accent" title="Copia un report Markdown delle animazioni da rifare da incollare in chat">
+        Copia report revisione
+      </button>
+      <button id="btnExportReview" class="btn" title="Scarica review.json">
+        Esporta review
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar">
+      <div class="sidebar-tabs">
+        <button id="tabAnimations" class="tab-btn active">Animazioni (22)</button>
+        <button id="tabFrames" class="tab-btn">Frame unici (79)</button>
+      </div>
+
+      <div class="progress-card">
+        <div class="progress-row">
+          <span>Cappelli posizionati</span>
+          <strong id="hatProgressText">0 / 79</strong>
+        </div>
+        <div class="progress-bar">
+          <div id="hatProgressFill" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="reviewSummary" class="review-summary"></div>
+      </div>
+
+      <div class="sidebar-filter">
+        <select id="sidebarFilter">
+          <option value="all">Mostra: Tutti</option>
+          <option value="flagged">Solo Da rifare / Piccolo fix</option>
+          <option value="todo_review">Solo Da rivedere</option>
+          <option value="hat_missing">Solo Cappello mancante</option>
+          <option value="hat_done">Solo Cappello configurato</option>
+        </select>
+        <input id="sidebarSearch" type="search" placeholder="Cerca animazione o frame…" />
+      </div>
+
+      <div id="sidebarList" class="sidebar-list"></div>
+    </aside>
+
+    <!-- CENTER STAGE & TIMELINE -->
+    <section class="center-pane">
+      <div class="stage-toolbar">
+        <div class="toolbar-group">
+          <span class="toolbar-label">Zoom</span>
+          <div id="zoomButtons" class="segmented">
+            <button data-zoom="1">1×</button>
+            <button data-zoom="2">2×</button>
+            <button data-zoom="3" class="active">3×</button>
+            <button data-zoom="4">4×</button>
+            <button data-zoom="6">6×</button>
+          </div>
+        </div>
+
+        <div class="toolbar-group">
+          <span class="toolbar-label">Sfondo</span>
+          <select id="bgSelect">
+            <option value="checker">Scacchiera</option>
+            <option value="dark">Scuro</option>
+            <option value="light">Chiaro</option>
+            <option value="window">Bordo finestra macOS</option>
+          </select>
+        </div>
+
+        <div class="toolbar-group toolbar-toggles">
+          <button id="toggleHat" class="toggle-btn active" title="Mostra/nascondi anteprima cappello">Cappello</button>
+          <button id="toggleFlipCoco" class="toggle-btn" title="Specchia Coco e cappello a sinistra come in runtime">Flip ←</button>
+          <button id="toggleGrid" class="toggle-btn" title="Mostra griglia pixel-art 2×2">Griglia 2px</button>
+          <button id="toggleGuides" class="toggle-btn active" title="Mostra linea pavimento/finestra e maniglie cappello">Guide</button>
+          <button id="toggleOnion" class="toggle-btn" title="Mostra frame precedente (rosso) e successivo (blu)">Onion</button>
+          <button id="toggleLegacyHat" class="toggle-btn" title="Sovrapponi vecchio sprite *_hat.png come riferimento">Ref _hat</button>
+          <button id="toggleRealPreview" class="toggle-btn active" title="Mostra anteprima a dimensione reale 1.25 pt/px">1× Reale</button>
+        </div>
+      </div>
+
+      <div class="stage-viewport">
+        <div class="canvas-shell">
+          <canvas id="stageCanvas" width="624" height="504"></canvas>
+          <div id="stageHint" class="stage-hint">
+            Trascina il cappello per spostarlo • Maniglia in alto per ruotare • Shift = precisione fine
+          </div>
+        </div>
+
+        <div id="realPreviewBox" class="real-preview-box">
+          <div class="real-preview-header">
+            <span>Scala reale app (1.25 pt/px)</span>
+            <span id="realSizeLabel">260×210</span>
+          </div>
+          <canvas id="realPreviewCanvas" width="260" height="210"></canvas>
+        </div>
+      </div>
+
+      <!-- PLAYER CONTROLS -->
+      <div class="player-bar">
+        <div class="player-group">
+          <div id="playbackModeButtons" class="segmented">
+            <button data-mode="loop" class="active" title="Riproduci in loop solo i frame dell'animazione">Loop</button>
+            <button data-mode="context_once" title="Riproduci Prima → Animazione → Dopo una volta">Contesto 1×</button>
+            <button data-mode="context_loop" title="Riproduci Prima → Animazione → Dopo in loop">Contesto Loop</button>
+          </div>
+        </div>
+
+        <div class="player-group transport">
+          <button id="btnFirst" class="icon-btn" title="Primo frame (Home)">|&lt;</button>
+          <button id="btnPrev" class="icon-btn" title="Frame precedente (← / ,)">&lt;</button>
+          <button id="btnPlayPause" class="icon-btn play-btn" title="Play / Pausa (Spazio)">▶</button>
+          <button id="btnNext" class="icon-btn" title="Frame successivo (→ / .)">&gt;</button>
+          <button id="btnLast" class="icon-btn" title="Ultimo frame (End)">&gt;|</button>
+        </div>
+
+        <div class="player-group">
+          <span class="toolbar-label">Vel.</span>
+          <div id="speedButtons" class="segmented">
+            <button data-speed="0.25">0.25×</button>
+            <button data-speed="0.5">0.5×</button>
+            <button data-speed="1" class="active">1×</button>
+            <button data-speed="1.5">1.5×</button>
+            <button data-speed="2">2×</button>
+          </div>
+        </div>
+
+        <div class="player-group fps-group">
+          <label for="fpsInput" class="toolbar-label">FPS</label>
+          <input id="fpsInput" type="number" min="0.5" max="60" step="0.5" value="10" />
+          <button id="btnResetFps" class="btn-mini" title="Ripristina FPS reali dell'app">Reset</button>
+        </div>
+
+        <div id="currentFrameBadge" class="frame-badge">idle</div>
+      </div>
+
+      <!-- TIMELINE FILMSTRIP -->
+      <div id="filmstrip" class="filmstrip"></div>
+    </section>
+
+    <!-- RIGHT INSPECTOR -->
+    <aside class="inspector">
+      <!-- CONTEXT SECTION -->
+      <section id="contextCard" class="card">
+        <div class="card-header">
+          <h2>Contesto transizione</h2>
+          <span id="animMetaPill" class="pill pill-muted">10 fps</span>
+        </div>
+        <p id="animNotesText" class="helper-text"></p>
+
+        <div class="field">
+          <label for="contextPresetSelect">Preset reale dall'app</label>
+          <select id="contextPresetSelect"></select>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="beforeFrameSelect">Stato Prima</label>
+            <select id="beforeFrameSelect"></select>
+          </div>
+          <div class="field">
+            <label for="afterFrameSelect">Stato Dopo</label>
+            <select id="afterFrameSelect"></select>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <label for="contextHoldRange">Durata hold Prima / Dopo</label>
+            <span id="contextHoldLabel">400 ms</span>
+          </div>
+          <input id="contextHoldRange" type="range" min="100" max="1200" step="50" value="400" />
+        </div>
+      </section>
+
+      <!-- HAT EDITOR SECTION -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Cappello su <code id="hatSpriteName">idle</code></h2>
+          <span id="hatStatusPill" class="pill pill-warn">Non configurato</span>
+        </div>
+
+        <div class="field-row">
+          <div class="field" style="flex: 1.4">
+            <label for="hatPresetSelect">Cappello di test</label>
+            <select id="hatPresetSelect"></select>
+          </div>
+          <div class="field" style="flex: 0.9">
+            <label>&nbsp;</label>
+            <label class="btn btn-full btn-file">
+              Carica PNG
+              <input id="inputCustomHat" type="file" accept="image/png,image/*" hidden />
+            </label>
+          </div>
+        </div>
+
+        <div id="customPivotRow" class="field hidden">
+          <div class="field-label-row">
+            <label for="customPivotRange">Offset base PNG custom</label>
+            <span id="customPivotLabel">0 px</span>
+          </div>
+          <input id="customPivotRange" type="range" min="-20" max="20" step="1" value="0" />
+        </div>
+
+        <div class="field">
+          <label>Livello rispetto a Coco (tasto Z)</label>
+          <div id="layerButtons" class="segmented segmented-full">
+            <button data-layer="above" class="active">Sopra Coco (above)</button>
+            <button data-layer="below">Sotto Coco (below)</button>
+          </div>
+        </div>
+
+        <div class="checkbox-row">
+          <label class="check-item"><input id="hatVisible" type="checkbox" checked /> Visibile (H)</label>
+          <label class="check-item"><input id="hatFlipX" type="checkbox" /> Flip X (F)</label>
+          <label class="check-item"><input id="hatSnapGrid" type="checkbox" checked /> Snap 2px</label>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="hatX">X (canvas px)</label>
+            <input id="hatX" type="number" step="1" min="0" max="208" />
+          </div>
+          <div class="field">
+            <label for="hatY">Y (canvas px)</label>
+            <input id="hatY" type="number" step="1" min="0" max="168" />
+          </div>
+          <div class="nudge-pad" title="Sposta di 1 pixel d'arte (2 px)">
+            <button data-nudge="0,-2">↑</button>
+            <div class="nudge-mid">
+              <button data-nudge="-2,0">←</button>
+              <button data-nudge="2,0">→</button>
+            </div>
+            <button data-nudge="0,2">↓</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <label for="hatRotRange">Rotazione (gradi, [ / ])</label>
+            <input id="hatRotNum" class="num-inline" type="number" min="-180" max="180" step="1" value="0" />
+          </div>
+          <input id="hatRotRange" type="range" min="-180" max="180" step="1" value="0" />
+          <div class="quick-angles">
+            <button data-angle="-45">-45°</button>
+            <button data-angle="-15">-15°</button>
+            <button data-angle="0">0°</button>
+            <button data-angle="15">+15°</button>
+            <button data-angle="45">+45°</button>
+            <button data-angle="180">180°</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <label>Scala / Squash &amp; Stretch</label>
+            <label class="check-item check-compact">
+              <input id="hatLockScale" type="checkbox" checked /> Proporzioni bloccate
+            </label>
+          </div>
+          <div class="slider-pair">
+            <span class="mini-label">X</span>
+            <input id="hatScaleXRange" type="range" min="0.4" max="1.8" step="0.02" value="1" />
+            <input id="hatScaleXNum" class="num-inline" type="number" min="0.4" max="1.8" step="0.02" value="1" />
+          </div>
+          <div class="slider-pair">
+            <span class="mini-label">Y</span>
+            <input id="hatScaleYRange" type="range" min="0.4" max="1.8" step="0.02" value="1" />
+            <input id="hatScaleYNum" class="num-inline" type="number" min="0.4" max="1.8" step="0.02" value="1" />
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <label for="hatSkewRange">Inclinazione dinamica (Skew X)</label>
+            <input id="hatSkewNum" class="num-inline" type="number" min="-35" max="35" step="1" value="0" />
+          </div>
+          <input id="hatSkewRange" type="range" min="-35" max="35" step="1" value="0" />
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <label for="hatClipRange" title="Ritaglia il bordo inferiore del cappello per farlo aderire alla curva della testa">
+              Ritaglio base (clipBottom)
+            </label>
+            <input id="hatClipNum" class="num-inline" type="number" min="0" max="16" step="1" value="0" />
+          </div>
+          <input id="hatClipRange" type="range" min="0" max="16" step="1" value="0" />
+        </div>
+
+        <div class="quick-actions">
+          <button id="btnCopyIdle" class="btn-mini" title="Copia la posizione da idle (tasto I)">Da idle (I)</button>
+          <button id="btnCopyPrev" class="btn-mini" title="Copia dal frame precedente nella timeline (tasto P)">Da prec. (P)</button>
+          <button id="btnCopyTransform" class="btn-mini" title="Copia trasformazione (⌘C)">Copia</button>
+          <button id="btnPasteTransform" class="btn-mini" title="Incolla trasformazione (⌘V)">Incolla</button>
+          <button id="btnApplyAllAnim" class="btn-mini" title="Applica questa posa a tutti i frame unici dell'animazione corrente">Applica a anim.</button>
+          <button id="btnInterpolateAnim" class="btn-mini" title="Interpola linearmente tra primo e ultimo frame dell'animazione">Interpola 1→N</button>
+          <button id="btnResetFrameHat" class="btn-mini btn-danger" title="Rimuovi configurazione cappello da questo frame">Rimuovi</button>
+        </div>
+      </section>
+
+      <!-- REVIEW & NOTES SECTION -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Revisione &amp; Segnalazioni</h2>
+        </div>
+
+        <div id="animReviewBlock">
+          <div class="field">
+            <label>Stato animazione corrente</label>
+            <div id="reviewStatusButtons" class="status-grid">
+              <button data-status="todo">Da rivedere</button>
+              <button data-status="ok">OK</button>
+              <button data-status="fix">Piccolo fix</button>
+              <button data-status="redo">Da rifare</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="animReviewNotes">Note animazione (cosa rifare / transizioni)</label>
+            <textarea id="animReviewNotes" rows="3" placeholder="Es. frame 2 salta rispetto a idle, oppure la transizione verso perch_idle è brusca…"></textarea>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="frameReviewNotes">Nota sul singolo frame <code id="noteSpriteName">idle</code></label>
+          <textarea id="frameReviewNotes" rows="2" placeholder="Appunto specifico su questo frame (es. coda troppo bassa)…"></textarea>
+        </div>
+      </section>
+
+      <section class="card shortcuts-card">
+        <details>
+          <summary>Scorciatoie tastiera</summary>
+          <ul class="shortcut-list">
+            <li><kbd>Spazio</kbd> Play / Pausa</li>
+            <li><kbd>,</kbd> / <kbd>.</kbd> Frame prec. / succ.</li>
+            <li><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> Sposta cappello 2 px (+ <kbd>Shift</kbd> = 1 px)</li>
+            <li><kbd>[</kbd> / <kbd>]</kbd> Ruota cappello ±5° (+ <kbd>Shift</kbd> = ±1°)</li>
+            <li><kbd>Z</kbd> Sopra / Sotto Coco</li>
+            <li><kbd>H</kbd> Visibile / Nascosto</li>
+            <li><kbd>F</kbd> Flip orizzontale cappello</li>
+            <li><kbd>I</kbd> Copia da <code>idle</code> • <kbd>P</kbd> Copia da prec.</li>
+            <li><kbd>⌘C</kbd> / <kbd>⌘V</kbd> Copia / Incolla cappello</li>
+            <li><kbd>⌘S</kbd> Salva su disco</li>
+          </ul>
+        </details>
+      </section>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

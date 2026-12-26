@@ -1966,4 +1966,60 @@ struct BehaviourTests {
         driver.settle(screen: screen)
         #expect(!driver.isWatchingForToss)
     }
+
+    @Test func happyStrollsOccasionallyMiniHopOnWalkUpBeats() throws {
+        // Fresh state starts happy (hunger 100, affection 100, energy 100).
+        let sim = Simulation(state: .fresh(now: now))
+        #expect(sim.mood == .happy)
+        let driver = try makeDriver(sim)
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen)))
+
+        var sawHoppingWalk = false
+        var sawDownBeatZero = false
+        var sawUpBeatLift = false
+        var t = now
+
+        // Trigger enough autonomous decisions to observe at least one happy hopping stroll.
+        for _ in 0..<2500 {
+            t = t.addingTimeInterval(0.125)
+            driver.tick(dt: 0.125, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .walking, driver.isHopping {
+                sawHoppingWalk = true
+                let frame = driver.frame.name
+                let baseY = (Double(driver.position.y) - driver.floorOffset).rounded()
+                let shownY = Double(driver.displayPosition.y)
+                if frame == "walk_2" || frame == "walk_1" {
+                    #expect(driver.hopOffset == BehaviourDriver.hopLiftPixels)
+                    #expect(shownY == (Double(driver.position.y) - driver.floorOffset + BehaviourDriver.hopLiftPixels).rounded())
+                    sawUpBeatLift = true
+                } else if frame == "walk_0" || frame == "walk_3" {
+                    #expect(driver.hopOffset == 0)
+                    #expect(shownY == baseY)
+                    sawDownBeatZero = true
+                }
+                if sawUpBeatLift && sawDownBeatZero { break }
+            }
+        }
+        #expect(sawHoppingWalk, "expected happy Coco to occasionally mini-hop while strolling")
+        #expect(sawUpBeatLift && sawDownBeatZero, "expected hop lift on walk_2/walk_1 and zero on walk_0/walk_3")
+
+        // Transitioning out of walking clears hopping immediately.
+        driver.stay(for: 1)
+        #expect(!driver.isHopping)
+        #expect(driver.hopOffset == 0)
+
+        // Sad Coco never hops.
+        var sadState = SavedState.fresh(now: now)
+        sadState.needs.affection = 10
+        let sadSim = Simulation(state: sadState)
+        #expect(sadSim.mood == .sad)
+        let sadDriver = try makeDriver(sadSim)
+        sadDriver.moveTo(CGPoint(x: 400, y: sadDriver.floorY(in: screen)))
+        var ts = now
+        for _ in 0..<600 {
+            ts = ts.addingTimeInterval(0.25)
+            sadDriver.tick(dt: 0.25, now: ts, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            #expect(!sadDriver.isHopping)
+        }
+    }
 }

@@ -70,6 +70,15 @@ struct SavedState: Codable {
     /// backwards compatibility with pre-focus state files.
     var focusDurationMinutes: Int?
 
+    /// Hat explicitly selected from the menu (`nil` means automatic seasonal/birthday
+    /// behaviour, or no hat on ordinary days). Optional for backwards compatibility.
+    var selectedHat: HatKind?
+
+    /// Occasion key (e.g. `"christmas-2026"`, `"newyear-2026"`, `"birthday-2026"`) for
+    /// an automatic holiday hat that the user explicitly removed via the menu. Optional
+    /// for backwards compatibility.
+    var dismissedAutoHatEvent: String?
+
     static let defaultFocusDurationMinutes = 25
     static let focusDurationPresets = [5, 10, 15, 20, 25, 30, 45, 50, 60]
 
@@ -103,7 +112,9 @@ struct SavedState: Codable {
                    scale: nil,
                    resetOnNextLaunch: nil,
                    updateMode: .automatic,
-                   focusDurationMinutes: nil)
+                   focusDurationMinutes: nil,
+                   selectedHat: nil,
+                   dismissedAutoHatEvent: nil)
     }
 }
 

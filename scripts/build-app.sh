@@ -79,6 +79,7 @@ cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 
 # 5. Sprites go straight into Contents/Resources, read at runtime via Bundle.main.
 cp -R "$ROOT/Assets/Sprites" "$APP/Contents/Resources/Sprites"
+cp -R "$ROOT/Assets/Hats" "$APP/Contents/Resources/Hats"
 cp -R "$ROOT/Assets/Menubar" "$APP/Contents/Resources/Menubar"
 cp -R "$ROOT/Assets/UI" "$APP/Contents/Resources/UI"
 cp -R "$ROOT/Assets/Hatch" "$APP/Contents/Resources/Hatch"

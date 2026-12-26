@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let updater = AppUpdater()
     private var hideItem: NSMenuItem!
     private var focusItem: NSMenuItem!
+    private var hatMenuItem: NSMenuItem!
+    private var hatChoiceItems: [(kind: HatKind?, item: NSMenuItem)] = []
     /// The three she can be asked for. Held so the menu can grey them itself.
     private var actionItems: [NSMenuItem] = []
     /// Full strength and faded, for every menu glyph. Held because the menu turns its
@@ -177,13 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { return nil }
 
         // Optional window-perching, falling & wary sprites (degrade gracefully if absent).
-        let perchIdle = load("perch_idle")
-        let perchBlink: [Sprite] = {
-            if let closed = load("perch_blink"), let open = perchIdle {
-                return [open, closed, closed, open]
-            }
-            return []
-        }()
+        // Perched idle & blink intentionally use the classic idle/blink sprites.
         let perchLand = sequence("perch_land", 4) ?? []
         let perchPreen = sequence("perch_preen", 4) ?? []
         let perchNibble = sequence("perch_nibble", 4) ?? []
@@ -195,28 +191,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let headbob = sequence("headbob", 4) ?? []
         let airCatch = sequence("air_catch", 4) ?? []
 
-        // The hat is drawn into the art, so every frame has a hatted twin under the
-        // same name. They stay optional: a frame whose twin is missing goes bare-headed
-        // on the day rather than stopping the app from starting.
+        // Dynamic hat wardrobe (`Assets/Hats/hat-anchors.json` + hat PNGs). Only fall back
+        // to legacy baked `*_hat.png` twins if the dynamic wardrobe is absent.
+        let hats = HatWardrobe.loadFromBundle()
         var hatted: [String: Sprite] = [:]
-        let allFrames: [Sprite] = [idle, sad]
-            + blink + petted + walk + fly + peck + struggle
-            + [perchIdle].compactMap { $0 }
-            + perchBlink + perchLand + perchPreen + perchNibble + perchTakeoff + fall + wary
-            + stretch + fluff + headbob + airCatch
-        for frame in allFrames {
-            if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
-                hatted[frame.name] = worn
+        if hats == nil {
+            let allFrames: [Sprite] = [idle, sad]
+                + blink + petted + walk + fly + peck + struggle
+                + perchLand + perchPreen + perchNibble + perchTakeoff + fall + wary
+                + stretch + fluff + headbob + airCatch
+            for frame in allFrames {
+                if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
+                    hatted[frame.name] = worn
+                }
             }
         }
         return .init(idle: idle, sad: sad, blink: blink, petted: petted,
                      walk: walk, fly: fly, peck: peck, struggle: struggle,
-                     perchIdle: perchIdle, perchBlink: perchBlink,
+                     perchIdle: nil, perchBlink: [],
                      perchLand: perchLand, perchPreen: perchPreen,
                      perchNibble: perchNibble,
                      perchTakeoff: perchTakeoff, fall: fall, wary: wary,
                      stretch: stretch, fluff: fluff, headbob: headbob,
-                     airCatch: airCatch, hatted: hatted)
+                     airCatch: airCatch, hatted: hatted, hats: hats)
     }
 
     private var keepPosition: CGPoint?
@@ -333,6 +330,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focusItem = action("Focus \(sim.focusDurationMinutes) min",
                            #selector(toggleFocus), icon: "focus")
         menu.addItem(focusItem)
+
+        hatMenuItem = buildHatMenuItem()
+        menu.addItem(hatMenuItem)
+
         menu.addItem(.separator())
         hideItem = action("Hide Coco", #selector(toggleHidden), icon: "hide")
         menu.addItem(hideItem)
@@ -426,6 +427,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.image = menuGlyph(glyph, lit: live)
         }
         updateFocusMenuItem(now: now)
+        updateHatMenu(now: now)
+    }
+
+    private func buildHatMenuItem() -> NSMenuItem {
+        let parent = NSMenuItem(title: "Hat", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        hatChoiceItems = []
+
+        let noneItem = NSMenuItem(title: "None", action: #selector(chooseHat(_:)), keyEquivalent: "")
+        noneItem.target = self
+        noneItem.representedObject = nil
+        submenu.addItem(noneItem)
+        hatChoiceItems.append((nil, noneItem))
+
+        submenu.addItem(.separator())
+
+        for kind in HatKind.allCases {
+            let item = NSMenuItem(title: kind.displayName,
+                                  action: #selector(chooseHat(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.representedObject = kind.rawValue
+            item.image = sprites.hats?.menuIcon(for: kind)
+            submenu.addItem(item)
+            hatChoiceItems.append((kind, item))
+        }
+
+        parent.submenu = submenu
+        if let icon = sprites.hats?.menuIcon(for: .party) {
+            parent.image = icon
+        }
+        return parent
+    }
+
+    private func updateHatMenu(now: Date) {
+        let active = sim.activeHat(on: now)
+        let isAuto = sim.isWearingAutomaticHat(on: now)
+        hatMenuItem.isEnabled = hasHatched
+        if let baseIcon = sprites.hats?.menuIcon(for: active ?? .party) {
+            hatMenuItem.image = (hasHatched && active != nil) ? baseIcon : faded(baseIcon)
+        }
+        for (kind, item) in hatChoiceItems {
+            item.isEnabled = hasHatched
+            item.state = (kind == active) ? .on : .off
+            if let kind {
+                item.title = (kind == active && isAuto)
+                    ? "\(kind.displayName) (Auto)"
+                    : kind.displayName
+            }
+        }
+    }
+
+    @objc private func chooseHat(_ sender: NSMenuItem) {
+        let chosen = (sender.representedObject as? String).flatMap(HatKind.init(rawValue:))
+        sim.selectHat(chosen, at: Date())
+        store.save(sim.state)
+        view.sprite = driver.frame
     }
 
     func menuDidClose(_ menu: NSMenu) {

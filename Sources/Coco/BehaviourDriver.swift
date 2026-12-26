@@ -38,6 +38,11 @@ final class BehaviourDriver {
     private static let runSpeed = 105.0
     /// Walk-cycle cadence while running; see `enter(.walking)`.
     static let runFps = 16.0
+    /// Chance that an autonomous floor stroll turns into a playful mini-hop when Coco is happy.
+    static let happyHopChance = 0.30
+    /// Vertical lift (in canvas pixels = 1 art pixel) applied on the walk cycle's two up-beats
+    /// (`walk_2` and `walk_1`) during a happy mini-hop so her feet clear the floor cleanly.
+    static let hopLiftPixels = 2.0
     private static let flySpeed = 150.0
     /// Agile burst speed used when darting after a tossed seed in mid-air.
     private static let fastFlySpeed = SeedCatchGame.chaseSpeed
@@ -123,6 +128,9 @@ final class BehaviourDriver {
     private var facingBeforeReaction: Bool?
     /// Set while she is escaping on foot: a scurry, not a stroll.
     private var running = false
+    /// Set during an occasional cheerful happy stroll: lifts the whole sprite on the
+    /// walk cycle's two up-beats (`walk_2`, `walk_1`) for a playful mini-hop.
+    private(set) var isHopping = false
     /// The mood the resting clip was built for. Mood changes while she is already
     /// resting have to be picked up, or she keeps the face she had when she sat down.
     private var restingMood: Mood?
@@ -308,9 +316,10 @@ final class BehaviourDriver {
         let headbob: [Sprite]
         /// Mid-air berry snap and happy chew frames (optional with aerial flare fallback).
         let airCatch: [Sprite]
-        /// The same poses with the party hat drawn in, keyed by the plain sprite's
-        /// name. The hat is part of the art now, so nothing is positioned at runtime.
+        /// Legacy baked party-hat frames, kept as fallback when dynamic `hats` wardrobe is absent.
         let hatted: [String: Sprite]
+        /// Dynamic hat wardrobe (`hat-anchors.json` + hat PNGs) composited over any pose.
+        let hats: HatWardrobe?
 
         init(idle: Sprite,
              sad: Sprite,
@@ -332,7 +341,8 @@ final class BehaviourDriver {
              fluff: [Sprite] = [],
              headbob: [Sprite] = [],
              airCatch: [Sprite] = [],
-             hatted: [String: Sprite]) {
+             hatted: [String: Sprite] = [:],
+             hats: HatWardrobe? = nil) {
             self.idle = idle
             self.sad = sad
             self.blink = blink
@@ -354,6 +364,7 @@ final class BehaviourDriver {
             self.headbob = headbob
             self.airCatch = airCatch
             self.hatted = hatted
+            self.hats = hats
         }
     }
 
@@ -378,15 +389,17 @@ final class BehaviourDriver {
 
     var frame: Sprite {
         let base = animator.frame
-        // She keeps the hat on while she sleeps. It used to come off — a party hat on a
-        // sleeping bird can read as forgotten rather than festive — but on the one day
-        // it exists, taking it off means that dozing off ends the birthday early.
-        //
-        // A pose with no hatted twin simply goes bare-headed, which is what lets a new
-        // animation ship before its hat has been drawn.
-        guard sim.isBirthday(on: Date()),
-              let hatted = sprites.hatted[base.name] else { return base }
-        return hatted
+        // She keeps her hat on while she sleeps (both automatic holiday hats and hats
+        // selected from the menu). Dynamic compositing from `HatWardrobe` places any hat
+        // using `hat-anchors.json`; legacy baked `_hat` twins stay as a fallback.
+        guard let activeHat = sim.activeHat(on: Date()) else { return base }
+        if let hats = sprites.hats {
+            return hats.sprite(for: base, wearing: activeHat)
+        }
+        if activeHat == .party, let hatted = sprites.hatted[base.name] {
+            return hatted
+        }
+        return base
     }
 
     /// Where she actually is on screen.
@@ -492,10 +505,19 @@ final class BehaviourDriver {
         max(Double(screen.minY), originBounds(in: screen).y.lowerBound)
     }
 
-    /// Where to actually put the window: simply where she is.
+    /// Extra vertical lift applied to `displayPosition` during a happy mini-hop, synced
+    /// to the walk cycle's two up-beats (`walk_2` and `walk_1`).
+    var hopOffset: Double {
+        guard behaviour == .walking, isHopping, sprites.walk.count == 4 else { return 0 }
+        let name = animator.frame.name
+        let isUpBeat = name == sprites.walk[2].name || name == sprites.walk[1].name
+        return isUpBeat ? Self.hopLiftPixels * scale : 0
+    }
+
+    /// Where to actually put the window: simply where she is (plus any happy hop lift).
     var displayPosition: CGPoint {
         CGPoint(x: position.x.rounded(),
-                y: (position.y - floorOffset).rounded())
+                y: (position.y - floorOffset + hopOffset).rounded())
     }
 
     // MARK: - Tick
@@ -1722,7 +1744,9 @@ final class BehaviourDriver {
             return
         }
         if roll < 0.55 {
-            walkTo(x: nearbyX(in: screen))
+            let hop = sim.mood == .happy && !isDrowsy && !isFocusing
+                && Double.random(in: 0...1) < Self.happyHopChance
+            walkTo(x: nearbyX(in: screen), hopping: hop)
         } else if roll < 0.8 {
             flyTo(CGPoint(x: edgeBiasedX(in: screen),
                           y: screen.minY + Double.random(in: 0...(screen.height * 0.45))))
@@ -1876,7 +1900,10 @@ final class BehaviourDriver {
     // MARK: - Transitions
 
     private func enter(_ next: Behaviour) {
-        if next != .walking { running = false }
+        if next != .walking {
+            running = false
+            isHopping = false
+        }
         if next != .resting { restingMicroAction = nil }
         if next != .reacting { airCatchFlourish = nil }
         behaviour = next
@@ -1980,13 +2007,15 @@ final class BehaviourDriver {
     /// Stop, and stand there.
     private func rest(for seconds: Double, from now: Date = Date()) {
         running = false
+        isHopping = false
         restingMicroAction = nil
         if behaviour != .resting { playRestingClip() }
         behaviour = .resting
         restUntil = now.addingTimeInterval(seconds)
     }
 
-    private func walkTo(x: Double) {
+    private func walkTo(x: Double, hopping: Bool = false) {
+        isHopping = hopping && !running
         target = CGPoint(x: x, y: position.y)
         enter(.walking)
     }

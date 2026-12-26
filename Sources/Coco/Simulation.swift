@@ -272,7 +272,7 @@ final class Simulation {
         return .done
     }
 
-    // MARK: - Birthday
+    // MARK: - Birthday & Hats
 
     /// True on the configured day. Party State overrides Mood entirely: a birthday
     /// where the celebrant is sad because you forgot to feed them is a bug, not realism.
@@ -280,6 +280,53 @@ final class Simulation {
         guard let birthday = state.birthday else { return false }
         let today = calendar.dateComponents([.month, .day], from: date)
         return today.month == birthday.month && today.day == birthday.day
+    }
+
+    /// Automatic seasonal/birthday occasion active on `date`, if any.
+    func automaticHatOccasion(on date: Date,
+                              calendar: Calendar = .current) -> HatSchedule.AutomaticOccasion? {
+        HatSchedule.automaticHat(on: date, birthday: state.birthday, calendar: calendar)
+    }
+
+    /// Hat Coco should currently wear on `date`: a manual choice from the menu takes
+    /// precedence, otherwise an active seasonal/birthday hat unless the user removed it
+    /// for this occasion.
+    func activeHat(on date: Date, calendar: Calendar = .current) -> HatKind? {
+        if let manual = state.selectedHat { return manual }
+        if let auto = automaticHatOccasion(on: date, calendar: calendar),
+           state.dismissedAutoHatEvent != auto.eventKey {
+            return auto.hat
+        }
+        return nil
+    }
+
+    /// True when the hat currently worn on `date` comes from an automatic holiday/birthday
+    /// rule rather than a manual selection.
+    func isWearingAutomaticHat(on date: Date, calendar: Calendar = .current) -> Bool {
+        guard state.selectedHat == nil,
+              let auto = automaticHatOccasion(on: date, calendar: calendar) else { return false }
+        return state.dismissedAutoHatEvent != auto.eventKey
+    }
+
+    /// Updates the hat from the menu dropdown. Passing `nil` removes any manual or
+    /// currently active automatic hat (for this occasion only, so future holidays still
+    /// activate automatically).
+    func selectHat(_ hat: HatKind?, at date: Date = Date(), calendar: Calendar = .current) {
+        let auto = automaticHatOccasion(on: date, calendar: calendar)
+        guard let hat else {
+            state.selectedHat = nil
+            state.dismissedAutoHatEvent = auto?.eventKey
+            return
+        }
+        if auto?.hat == hat {
+            // Re-enabling the currently active automatic hat lets it end naturally when
+            // the holiday finishes instead of sticking around permanently.
+            state.selectedHat = nil
+            state.dismissedAutoHatEvent = nil
+        } else {
+            state.selectedHat = hat
+            state.dismissedAutoHatEvent = nil
+        }
     }
 
     func markFirstLaunchDone() {
