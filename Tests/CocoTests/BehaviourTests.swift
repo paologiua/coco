@@ -2158,4 +2158,237 @@ struct BehaviourTests {
             #expect(driver.behaviour == .perched)
         }
     }
+
+    // MARK: - Space Switch Arrival
+
+    @Test func awakeSpaceSwitchFliesInFromNearestOuterEdgeAndLandsOnFloor() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        driver.moveTo(CGPoint(x: 780, y: driver.floorY(in: screen)))
+        driver.availablePerches = []
+
+        let arrival = driver.arriveOnNewSpace(visibleScreen: screen,
+                                              fullScreen: screen,
+                                              openEdges: [.left, .right],
+                                              cursor: CGPoint(x: -5000, y: -5000))
+        #expect(arrival == .flyIn(fromEdge: .right, needsEdgeFade: false))
+        #expect(driver.behaviour == .flying)
+        #expect(driver.isAirborne)
+        #expect(!driver.facingRight, "entering from right edge should face inward (left)")
+        #expect(driver.position.x > screen.maxX - 100, "should start off-screen past the right bezel")
+        #expect(screen.contains(driver.screenAnchorPoint),
+                "screenAnchorPoint should stay inside target display while starting off-screen")
+
+        var landed = false
+        for i in 0..<80 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .resting { landed = true; break }
+        }
+        #expect(landed, "Coco should finish flying in and rest within 4s")
+        #expect(abs(driver.position.y - driver.floorY(in: screen)) < 2.0)
+        #expect(driver.bodyCentre.x > screen.midX, "entering from right should settle in right outer third")
+    }
+
+    @Test func perchedCocoSwitchingSpaceGlidesOntoNewSpaceWindowWithoutFalling() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        let oldWindow = Perch(id: 401,
+                              frame: CGRect(x: 100, y: 120, width: 320, height: 280),
+                              exposedTopSpans: [192...384],
+                              unoccludedTopSpans: [100...420],
+                              isApplicationWindow: true)
+        dropOntoWindow(driver, window: oldWindow, at: now)
+        #expect(driver.behaviour == .perched)
+
+        // New Space has a completely different window on the left half; oldWindow is gone.
+        let newWindow = Perch(id: 402,
+                              frame: CGRect(x: 80, y: 160, width: 380, height: 260),
+                              exposedTopSpans: [172...424],
+                              unoccludedTopSpans: [80...460],
+                              isApplicationWindow: true)
+        driver.availablePerches = [newWindow]
+
+        let arrival = driver.arriveOnNewSpace(visibleScreen: screen,
+                                              fullScreen: screen,
+                                              openEdges: [.left, .right],
+                                              cursor: CGPoint(x: -5000, y: -5000))
+        #expect(arrival == .flyIn(fromEdge: .left, needsEdgeFade: false))
+        #expect(driver.behaviour == .perchingApproach)
+
+        var sawFall = false
+        var perchedOnNew = false
+        for i in 0..<80 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .falling { sawFall = true }
+            if driver.behaviour == .perched { perchedOnNew = true; break }
+        }
+        #expect(!sawFall, "Coco should fly onto the new Space instead of falling off the vanished perch")
+        #expect(perchedOnNew, "Coco should land directly onto the new Space's window perch")
+        #expect(abs(driver.position.y - Double(newWindow.frame.maxY)) < 2.0)
+    }
+
+    @Test func spaceSwitchRespectsBlockedAdjacentMonitorEdges() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        driver.moveTo(CGPoint(x: 800, y: driver.floorY(in: screen)))
+        driver.availablePerches = []
+
+        // Right edge touches another display: fall back to the free left bezel.
+        let leftFallback = driver.arriveOnNewSpace(visibleScreen: screen,
+                                                   fullScreen: screen,
+                                                   openEdges: [.left],
+                                                   cursor: CGPoint(x: -5000, y: -5000))
+        #expect(leftFallback == .flyIn(fromEdge: .left, needsEdgeFade: false))
+
+        // Both edges touch other displays: keep preferred side and request an edge fade.
+        driver.stay(for: 10)
+        driver.moveTo(CGPoint(x: 800, y: driver.floorY(in: screen)))
+        let middleDisplay = driver.arriveOnNewSpace(visibleScreen: screen,
+                                                    fullScreen: screen,
+                                                    openEdges: [],
+                                                    cursor: CGPoint(x: -5000, y: -5000))
+        #expect(middleDisplay == .flyIn(fromEdge: .right, needsEdgeFade: true))
+    }
+
+    @Test func sleepingCocoFadesInCalmlyOnNewSpaceWithoutFlying() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        let oldWindow = Perch(id: 410,
+                              frame: CGRect(x: 200, y: 120, width: 420, height: 280),
+                              exposedTopSpans: [292...584],
+                              unoccludedTopSpans: [200...620],
+                              isApplicationWindow: true)
+        dropOntoWindow(driver, window: oldWindow, at: now)
+        sim.putToSleep(at: now)
+        for i in 0..<20 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+        }
+        #expect(driver.behaviour == .sleeping)
+
+        // New Space has no windows under her: she settles quietly on the floor and fades in.
+        driver.availablePerches = []
+        let arrival = driver.arriveOnNewSpace(visibleScreen: screen,
+                                              fullScreen: screen,
+                                              openEdges: [.left, .right],
+                                              cursor: CGPoint(x: -5000, y: -5000))
+        #expect(arrival == .fadeIn)
+        #expect(driver.behaviour == .sleeping)
+        #expect(!driver.isAirborne)
+        #expect(abs(driver.position.y - driver.floorY(in: screen)) < 2.0)
+    }
+
+    @Test func focusingCocoFadesInCalmlyOnNewSpaceWithoutFlying() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        sim.markFirstLaunchDone()
+        let driver = try makeDriver(sim, withPerchLand: true)
+        driver.availablePerches = []
+        sim.startFocus(at: now)
+        driver.beginFocus(now: now, in: screen)
+
+        let arrival = driver.arriveOnNewSpace(visibleScreen: screen,
+                                              fullScreen: screen,
+                                              openEdges: [.left, .right],
+                                              cursor: CGPoint(x: -5000, y: -5000))
+        #expect(arrival == .fadeIn)
+        #expect(driver.behaviour == .resting)
+        #expect(!driver.isAirborne)
+    }
+
+    @Test func rapidSpaceSwitchMidEntryRestartsCleanlyAndLands() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        driver.moveTo(CGPoint(x: 150, y: driver.floorY(in: screen)))
+        driver.availablePerches = []
+
+        _ = driver.arriveOnNewSpace(visibleScreen: screen,
+                                    fullScreen: screen,
+                                    openEdges: [.left, .right],
+                                    cursor: CGPoint(x: -5000, y: -5000))
+        // Mid-flight, user immediately swipes again to a third Space.
+        for i in 0..<4 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+        }
+        let second = driver.arriveOnNewSpace(visibleScreen: screen,
+                                             fullScreen: screen,
+                                             openEdges: [.left, .right],
+                                             cursor: CGPoint(x: -5000, y: -5000))
+        #expect(second == .flyIn(fromEdge: .left, needsEdgeFade: false))
+
+        var landed = false
+        for i in 4..<100 {
+            driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .resting { landed = true; break }
+        }
+        #expect(landed, "rapid consecutive Space switch should still land cleanly")
+    }
+
+    @Test func spaceTrackerInfersOppositeEdgeOfDepartingDesktopAndHandlesClosedFullscreenSpace() throws {
+        @MainActor final class Box {
+            var value: [SpaceTracker.DisplaySpaces]
+            init(_ value: [SpaceTracker.DisplaySpaces]) { self.value = value }
+        }
+        let current = Box([
+            SpaceTracker.DisplaySpaces(displayID: "DISP-A", currentSpaceID: 1, orderedSpaceIDs: [1, 25, 42, 33])
+        ])
+        let tracker = SpaceTracker { current.value }
+        tracker.prime()
+
+        // Swipe right (Desktop 1 -> Desktop 2): Desktop 1 slid away to the left -> enter from left.
+        current.value = [
+            SpaceTracker.DisplaySpaces(displayID: "DISP-A", currentSpaceID: 25, orderedSpaceIDs: [1, 25, 42, 33])
+        ]
+        #expect(tracker.entryEdge(forDisplayUUID: "DISP-A") == .left)
+
+        // Swipe right again into a full-screen Space (25 -> 33): still moving right -> enter from left.
+        current.value = [
+            SpaceTracker.DisplaySpaces(displayID: "DISP-A", currentSpaceID: 33, orderedSpaceIDs: [1, 25, 42, 33])
+        ]
+        #expect(tracker.entryEdge(forDisplayUUID: "DISP-A") == .left)
+
+        // Exit full-screen Space (33 closes, back to 25 at index 1 < previous index 3) -> enter from right.
+        current.value = [
+            SpaceTracker.DisplaySpaces(displayID: "DISP-A", currentSpaceID: 25, orderedSpaceIDs: [1, 25, 42])
+        ]
+        #expect(tracker.entryEdge(forDisplayUUID: "DISP-A") == .right)
+
+        // Swipe left (25 -> 1): Desktop 2 slid away to the right -> enter from right.
+        current.value = [
+            SpaceTracker.DisplaySpaces(displayID: "DISP-A", currentSpaceID: 1, orderedSpaceIDs: [1, 25, 42])
+        ]
+        #expect(tracker.entryEdge(forDisplayUUID: "DISP-A") == .right)
+
+        // Same Space again (e.g. cancelled Mission Control) -> nil.
+        #expect(tracker.entryEdge(forDisplayUUID: "DISP-A") == nil)
+    }
+
+    @Test func explicitSpaceDirectionOverridesNearestEdgeAndFadesIfBorderingMonitor() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withPerchLand: true)
+        // Coco was sitting on the far right, but user swiped RIGHT (old desktop slid left).
+        driver.moveTo(CGPoint(x: 820, y: driver.floorY(in: screen)))
+        driver.availablePerches = []
+
+        let fromLeft = driver.arriveOnNewSpace(visibleScreen: screen,
+                                               fullScreen: screen,
+                                               entryEdge: .left,
+                                               openEdges: [.left, .right],
+                                               cursor: CGPoint(x: -5000, y: -5000))
+        #expect(fromLeft == .flyIn(fromEdge: .left, needsEdgeFade: false))
+        #expect(driver.facingRight)
+
+        // When the physically correct edge borders another display, keep the true direction
+        // and request an edge fade instead of coming from the wrong side.
+        driver.stay(for: 10)
+        let borderedLeft = driver.arriveOnNewSpace(visibleScreen: screen,
+                                                   fullScreen: screen,
+                                                   entryEdge: .left,
+                                                   openEdges: [.right],
+                                                   cursor: CGPoint(x: -5000, y: -5000))
+        #expect(borderedLeft == .flyIn(fromEdge: .left, needsEdgeFade: true))
+    }
 }

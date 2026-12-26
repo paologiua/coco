@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hoopGame = HoopGame()
     private var seedCatchGame = SeedCatchGame()
     private let windowObserver = WindowObserver()
+    private let spaceTracker = SpaceTracker()
     private var isDragging = false
     private var ticks = 0
     private var runningHz = AppDelegate.awakeHz
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installSystemObservers()
 
         windowObserver.start()
+        spaceTracker.prime()
         refreshLaunchAtLoginAfterUpdateIfNeeded()
         configureUpdateSchedule()
 
@@ -154,16 +156,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func installSystemObservers() {
         let ws = NSWorkspace.shared.notificationCenter
-        // macOS can quietly bind a window to one desktop when it is ordered out and
-        // back in, and she is ordered out every time she is hidden. Re-stating it on
-        // every switch costs nothing and means a desktop she is missing from fixes
-        // itself the moment you arrive on it.
+        // When the human switches Spaces, Coco stays behind on the departing desktop
+        // rather than popping abruptly via `.canJoinAllSpaces`. Once the new Space
+        // settles, bring her across: flying in from the screen edge when awake, or
+        // fading in quietly when asleep or focusing.
         workspaceObservers.append(ws.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.hasHatched, !self.sim.state.hidden else { return }
-                self.panel.showEverywhere()
+                self?.handleActiveSpaceDidChange()
             }
         })
         workspaceObservers.append(ws.addObserver(
@@ -252,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.sim.markFirstLaunchDone()
             self.removePauseReason(.unhatched)
             self.store.save(self.sim.state)
-            if !self.sim.state.hidden { self.panel.showEverywhere() }
+            if !self.sim.state.hidden { self.showPanelForCurrentSpaceMode() }
         }
         hatching.offer(on: screen, scale: Double(renderScale))
     }
@@ -351,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.particles.stagger(.note, count: 4, at: self.emissionPoint)
         }
         panel.setFrameOrigin(driver.displayPosition)
-        if hasHatched, !sim.state.hidden { panel.showEverywhere() }
+        if hasHatched, !sim.state.hidden { showPanelForCurrentSpaceMode() }
     }
 
     private func buildStatusItem() {
@@ -434,11 +435,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Quit Coco", #selector(quit), key: "q"))
         statusItem.menu = menu
 
-        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode, focusMinutes in
+        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode, focusMinutes, spaceSwitchBehavior in
             self?.applySettings(month: month, day: day, launchAtLogin: launchAtLogin,
                                 scale: scale, resetOnNextLaunch: reset,
                                 updateMode: updateMode,
-                                focusDurationMinutes: focusMinutes)
+                                focusDurationMinutes: focusMinutes,
+                                spaceSwitchBehavior: spaceSwitchBehavior)
         }
         settings.onCheckForUpdates = { [weak self] in
             self?.checkForUpdates(userInitiated: true)
@@ -865,10 +867,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if sim.state.hidden {
             stopFocusUI(at: Date())
             addPauseReason(.hidden)
+            panel.detachFromOverlay()
             panel.orderOut(nil)
         } else {
             removePauseReason(.hidden)
-            panel.showEverywhere()
+            showPanelForCurrentSpaceMode()
         }
         store.save(sim.state)
     }
@@ -880,12 +883,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false,
                       updateMode: sim.state.effectiveUpdateMode,
                       focusDurationMinutes: sim.focusDurationMinutes,
+                      spaceSwitchBehavior: sim.spaceSwitchBehavior,
                       version: updater.currentVersion.description)
     }
 
     private func applySettings(month: Int?, day: Int?, launchAtLogin: Bool,
                                scale newScale: Int, resetOnNextLaunch: Bool,
-                               updateMode: UpdateMode, focusDurationMinutes: Int) {
+                               updateMode: UpdateMode, focusDurationMinutes: Int,
+                               spaceSwitchBehavior: SpaceSwitchBehavior) {
         sim.setBirthday(month: month, day: day)
         sim.setLaunchAtLogin(launchAtLogin)
         sim.setResetOnNextLaunch(resetOnNextLaunch)
@@ -893,15 +898,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let modeChanged = sim.state.effectiveUpdateMode != updateMode
         sim.setUpdateMode(updateMode)
         if modeChanged { configureUpdateSchedule() }
+        let spaceModeChanged = sim.spaceSwitchBehavior != spaceSwitchBehavior
+        sim.setSpaceSwitchBehavior(spaceSwitchBehavior)
         if newScale != scale {
             sim.setScale(newScale)
             scale = newScale
             keepPosition = panel.frame.origin
+            panel.detachFromOverlay()
             panel.orderOut(nil)
             buildPanel()
             keepPosition = nil
+        } else if spaceModeChanged, hasHatched, !sim.state.hidden {
+            spaceTracker.prime()
+            showPanelForCurrentSpaceMode()
         }
         store.save(sim.state)
+    }
+
+    private func showPanelForCurrentSpaceMode() {
+        switch sim.spaceSwitchBehavior {
+        case .flyIn:
+            panel.showOnActiveSpace()
+        case .stayFixed:
+            panel.showPinnedOverlay()
+        }
     }
 
     // MARK: - Updates
@@ -1121,13 +1141,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Screen currently containing Coco's drawn body (supports multi-monitor and negative
-    /// coordinates reliably, even when dragged across displays).
+    /// coordinates reliably, even when dragged across displays or flying in from off-screen).
     private func currentScreen() -> NSScreen {
-        let centre = driver.bodyCentre
-        if let containing = NSScreen.screens.first(where: { $0.frame.contains(centre) }) {
+        let anchor = driver.screenAnchorPoint
+        if let containing = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) {
             return containing
         }
         return panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    /// Horizontal edges of `screen` that are true outer monitor bezels rather than
+    /// shared borders with an adjacent display.
+    private func openHorizontalEdges(for screen: NSScreen) -> Set<Perches.Edge> {
+        let frame = screen.frame
+        let others = NSScreen.screens.filter { $0 != screen }
+        let tolerance: CGFloat = 2
+        let leftBlocked = others.contains { other in
+            let verticallyOverlaps = other.frame.maxY > frame.minY && other.frame.minY < frame.maxY
+            return verticallyOverlaps && abs(other.frame.maxX - frame.minX) <= tolerance
+        }
+        let rightBlocked = others.contains { other in
+            let verticallyOverlaps = other.frame.maxY > frame.minY && other.frame.minY < frame.maxY
+            return verticallyOverlaps && abs(other.frame.minX - frame.maxX) <= tolerance
+        }
+        var edges: Set<Perches.Edge> = []
+        if !leftBlocked { edges.insert(.left) }
+        if !rightBlocked { edges.insert(.right) }
+        return edges
+    }
+
+    private func handleActiveSpaceDidChange() {
+        let screen = currentScreen()
+        let directionEdge = spaceTracker.entryEdge(for: screen)
+
+        guard hasHatched, !sim.state.hidden, pauseReasons.isEmpty else { return }
+
+        if sim.spaceSwitchBehavior == .stayFixed {
+            let now = Date()
+            windowObserver.markDirty(environmentChanged: true)
+            driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
+            if !panel.isPinnedInOverlaySpace {
+                panel.showPinnedOverlay()
+            }
+            return
+        }
+
+        // Ignore notifications where Coco is already on the active Space (e.g. entering
+        // and cancelling Mission Control, or switching Spaces on a different monitor).
+        guard !panel.isOnActiveSpace || panel.usingAllSpacesFallback else { return }
+
+        if isDragging {
+            panel.orderOut(nil)
+            panel.showOnActiveSpace()
+            return
+        }
+
+        interaction.finish()
+        let now = Date()
+        windowObserver.markDirty(environmentChanged: true)
+        driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
+
+        let arrival = driver.arriveOnNewSpace(visibleScreen: screen.visibleFrame,
+                                              fullScreen: screen.frame,
+                                              entryEdge: directionEdge,
+                                              openEdges: openHorizontalEdges(for: screen),
+                                              cursor: NSEvent.mouseLocation)
+
+        if case .flyIn = arrival {
+            particles.clear()
+            view.particles = []
+        }
+
+        panel.orderOut(nil)
+        view.sprite = driver.frame
+        view.facingRight = driver.facingRight
+        view.display()
+        panel.setFrameOrigin(driver.displayPosition)
+
+        switch arrival {
+        case .flyIn(_, let needsEdgeFade):
+            panel.showOnActiveSpace(fadeInDuration: needsEdgeFade ? 0.16 : nil)
+        case .fadeIn:
+            panel.showOnActiveSpace(fadeInDuration: 0.30)
+        case .instant:
+            panel.showOnActiveSpace()
+        }
+        retime(to: targetTickHz())
     }
 
     /// Just above and beside her head, on whichever side she is facing, in stage
@@ -1256,6 +1355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         interaction.finish()
+        panel?.detachFromOverlay()
         timer?.invalidate()
         timer = nil
         let ws = NSWorkspace.shared.notificationCenter

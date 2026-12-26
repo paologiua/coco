@@ -80,6 +80,7 @@ final class Simulation {
     var canPlaySeedCatch: Bool { state.sleep == .awake && state.needs.energy >= 15 }
     var isFocusing: Bool { focusUntil != nil }
     var focusDurationMinutes: Int { state.effectiveFocusDurationMinutes }
+    var spaceSwitchBehavior: SpaceSwitchBehavior { state.effectiveSpaceSwitchBehavior }
 
     /// Whether she is in a position to be asked for anything at all.
     ///
@@ -422,6 +423,9 @@ final class Simulation {
     func setUpdateMode(_ mode: UpdateMode) { state.updateMode = mode }
     func setFocusDurationMinutes(_ minutes: Int) {
         state.focusDurationMinutes = SavedState.clampFocusDurationMinutes(minutes)
+    }
+    func setSpaceSwitchBehavior(_ behavior: SpaceSwitchBehavior) {
+        state.spaceSwitchBehavior = behavior
     }
 }
 

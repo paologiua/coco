@@ -44,6 +44,8 @@ final class BehaviourDriver {
     /// (`walk_2` and `walk_1`) during a happy mini-hop so her feet clear the floor cleanly.
     static let hopLiftPixels = 2.0
     private static let flySpeed = 150.0
+    /// Brisk swoop speed used when flying in from off-screen to catch up after a Space switch.
+    private static let spaceEntrySpeed = 235.0
     /// Agile burst speed used when darting after a tossed seed in mid-air.
     private static let fastFlySpeed = SeedCatchGame.chaseSpeed
     /// How close the cursor may come before she startles, and — the same distance,
@@ -233,10 +235,33 @@ final class BehaviourDriver {
         var airCatch: AirCatchFlourish?
     }
 
+    private struct SpaceEntryPerch {
+        let id: UInt32
+        let footX: Double
+        let windowMinX: Double
+        let windowMaxX: Double
+    }
+
+    private struct SpaceEntryFlight {
+        enum Phase {
+            case gliding
+            case flaring
+            case touchingDown
+        }
+        let start: CGPoint
+        let control: CGPoint
+        let landing: CGPoint
+        let duration: Double
+        var elapsed: Double
+        var phase: Phase
+        let targetPerch: SpaceEntryPerch?
+    }
+
     private enum State {
         case resting(RestingContext)
         case walking(WalkingContext)
         case flying(FlyingContext)
+        case spaceEntry(SpaceEntryFlight)
         case perchingApproach(PerchFlight)
         case perched(ActivePerch)
         case perchTakeoff(PerchDeparture)
@@ -255,6 +280,7 @@ final class BehaviourDriver {
         case .resting:             return .resting
         case .walking:             return .walking
         case .flying:              return .flying
+        case .spaceEntry(let f):   return f.targetPerch != nil ? .perchingApproach : .flying
         case .perchingApproach:    return .perchingApproach
         case .perched:             return .perched
         case .perchTakeoff:        return .perchTakeoff
@@ -271,6 +297,8 @@ final class BehaviourDriver {
         switch state {
         case .flying, .perchingApproach, .perchTakeoff, .falling:
             return true
+        case .spaceEntry(let flight):
+            return flight.phase != .touchingDown
         case .sleeping(let ctx):
             return !ctx.arrived
         case .reacting(let ctx):
@@ -299,6 +327,8 @@ final class BehaviourDriver {
         switch state {
         case .perchingApproach, .perched, .perchTakeoff:
             return true
+        case .spaceEntry(let flight):
+            return flight.targetPerch != nil
         case .wary(let ctx):
             return ctx.perch != nil
         case .sleeping(let ctx):
@@ -545,6 +575,19 @@ final class BehaviourDriver {
                           + (Double(Canvas.height) - centre.y) * scale)
     }
 
+    /// Screen point used to identify which display Coco belongs to. During an off-screen
+    /// Space-entry flight, returns her on-screen landing destination so multi-monitor
+    /// screen lookup stays locked to the target display while she starts outside its bezel.
+    var screenAnchorPoint: CGPoint {
+        if case .spaceEntry(let flight) = state {
+            let centre = sprites.idle.drawnCentre
+            return CGPoint(x: centreX(forOriginX: flight.landing.x, facingRight: facingRight),
+                           y: flight.landing.y - floorOffset
+                              + (Double(Canvas.height) - centre.y) * scale)
+        }
+        return bodyCentre
+    }
+
     /// How far below `bodyCentre` to aim so that her FLYING silhouette is centred.
     var flightAimOffset: Double {
         guard let first = sprites.fly.first else { return 0 }
@@ -699,6 +742,9 @@ final class BehaviourDriver {
 
         // Priorities 7 & 8: Perching lifecycle, wary tension, locomotion, and resting.
         switch state {
+        case .spaceEntry(let flight):
+            advanceSpaceEntry(flight, dt: stepDt, screen: screen)
+
         case .perchingApproach(let flight):
             advancePerchApproach(flight, dt: stepDt, screen: screen)
 
@@ -2103,7 +2149,7 @@ final class BehaviourDriver {
     private func transition(to next: State) {
         let wasAirborneFlight: Bool
         switch state {
-        case .flying, .perchingApproach:
+        case .flying, .spaceEntry, .perchingApproach:
             wasAirborneFlight = true
         case .sleeping(let prev):
             wasAirborneFlight = !prev.arrived
@@ -2123,6 +2169,9 @@ final class BehaviourDriver {
             if !wasAirborneFlight {
                 animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
             }
+
+        case .spaceEntry:
+            animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
 
         case .perchingApproach:
             animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
@@ -2613,4 +2662,367 @@ final class BehaviourDriver {
 
     /// The hand that has just fed her is welcome.
     func welcomeCursor() { cursorIsWelcome = true }
+
+    // MARK: - Space Switch Arrival
+
+    /// How `AppDelegate` should present `CocoPanel` on the newly activated Space.
+    enum SpaceArrival: Equatable {
+        /// Coco starts off-screen and flies onto the new Space. `needsEdgeFade` is true
+        /// when the chosen display edge borders another monitor, so a short alpha fade
+        /// hides her off-screen spawn from the adjacent screen.
+        case flyIn(fromEdge: Perches.Edge, needsEdgeFade: Bool)
+        /// Calm, non-distracting fade-in used while sleeping or in Focus mode.
+        case fadeIn
+        /// Immediate re-attachment (e.g. mid-drag).
+        case instant
+    }
+
+    private static let spaceEntryFlareDuration = 0.18
+
+    /// Prepare Coco to appear on a newly activated macOS Space.
+    ///
+    /// Awake, she starts just beyond the nearest outer monitor bezel and swoops onto the
+    /// new Space (landing on a window perch if a good one sits on that side, otherwise on
+    /// the outer floor third). Asleep or in Focus mode, she settles quietly on a valid
+    /// surface on the new Space and asks the caller for a soft fade-in instead of flying.
+    @discardableResult
+    func arriveOnNewSpace(visibleScreen: NSRect,
+                          fullScreen: NSRect,
+                          entryEdge: Perches.Edge? = nil,
+                          openEdges: Set<Perches.Edge> = [.left, .right],
+                          cursor: CGPoint) -> SpaceArrival {
+        if case .dragged = state { return .instant }
+
+        interactionTarget = nil
+        isWatchingForToss = false
+        pendingFluffOnLanding = false
+
+        if sim.sleep != .awake {
+            settleSleepingOnNewSpace(in: visibleScreen)
+            return .fadeIn
+        }
+
+        if isFocusing {
+            settleFocusSilentlyOnNewSpace(in: visibleScreen)
+            return .fadeIn
+        }
+
+        let wasPerched: Bool
+        switch state {
+        case .perched, .perchingApproach, .perchTakeoff:
+            wasPerched = true
+        case .spaceEntry(let existing):
+            wasPerched = existing.targetPerch != nil
+        case .wary(let ctx):
+            wasPerched = ctx.perch != nil
+        case .reacting(let ctx):
+            wasPerched = ctx.perch != nil
+        default:
+            wasPerched = false
+        }
+
+        let edge: Perches.Edge
+        let needsEdgeFade: Bool
+        if let forcedEdge = entryEdge {
+            edge = forcedEdge
+            needsEdgeFade = !openEdges.contains(forcedEdge)
+        } else {
+            let preferredEdge: Perches.Edge = screenAnchorPoint.x <= visibleScreen.midX ? .left : .right
+            if openEdges.contains(preferredEdge) {
+                edge = preferredEdge
+                needsEdgeFade = false
+            } else if let alternate = openEdges.first {
+                edge = alternate
+                needsEdgeFade = false
+            } else {
+                edge = preferredEdge
+                needsEdgeFade = true
+            }
+        }
+
+        let startX = offScreenStartX(for: edge, fullScreen: fullScreen)
+        let limit = originBounds(in: visibleScreen)
+
+        let chosenPerch: PerchTarget? = (wasPerched || Double.random(in: 0...1) < 0.45)
+            ? chooseSpaceEntryPerch(enteringFrom: edge,
+                                    allowOppositeHalf: wasPerched,
+                                    cursor: cursor,
+                                    in: visibleScreen)
+            : nil
+
+        let landing: CGPoint
+        let startY: Double
+        let targetPerch: SpaceEntryPerch?
+        if let perchChoice = chosenPerch {
+            landing = perchChoice.landing
+            startY = min(max(landing.y + Double.random(in: 35...85), limit.y.lowerBound),
+                         limit.y.upperBound)
+            targetPerch = SpaceEntryPerch(id: perchChoice.perch.id,
+                                          footX: perchChoice.footX,
+                                          windowMinX: Double(perchChoice.perch.frame.minX),
+                                          windowMaxX: Double(perchChoice.perch.frame.maxX))
+        } else {
+            landing = chooseSpaceEntryFloorTarget(enteringFrom: edge,
+                                                  cursor: cursor,
+                                                  in: visibleScreen)
+            startY = min(max(landing.y + Double.random(in: 85...155), limit.y.lowerBound),
+                         limit.y.upperBound)
+            targetPerch = nil
+        }
+
+        let start = CGPoint(x: startX, y: startY)
+        let distance = hypot(landing.x - start.x, landing.y - start.y)
+        let duration = max(0.55, min(1.05, distance / Self.spaceEntrySpeed))
+        let apexY = min(max(start.y, landing.y) + 28.0, limit.y.upperBound)
+        let control = CGPoint(x: start.x + (landing.x - start.x) * 0.60, y: apexY)
+
+        position = start
+        facingRight = (edge == .left)
+
+        let flight = SpaceEntryFlight(start: start,
+                                      control: control,
+                                      landing: landing,
+                                      duration: duration,
+                                      elapsed: 0,
+                                      phase: .gliding,
+                                      targetPerch: targetPerch)
+        transition(to: .spaceEntry(flight))
+        return .flyIn(fromEdge: edge, needsEdgeFade: needsEdgeFade)
+    }
+
+    private func settleSleepingOnNewSpace(in screen: NSRect) {
+        let limit = originBounds(in: screen)
+        let clampedX = min(max(position.x, limit.x.lowerBound), limit.x.upperBound)
+        let footX = centreX(forOriginX: clampedX, facingRight: facingRight)
+        var landing = CGPoint(x: clampedX, y: floorY(in: screen))
+        var chosenPerch: Perch?
+
+        if case .sleeping(let existing) = state,
+           let existingPerch = existing.perch,
+           let valid = Perches.validate(perchID: existingPerch.id,
+                                        footX: footX,
+                                        expectedTopY: existingPerch.frame.maxY,
+                                        in: availablePerches) {
+            chosenPerch = valid
+            landing.y = Double(valid.frame.maxY)
+        } else if let perch = availablePerches.first(where: {
+            $0.supportsFoot(footX, allowFullTopEdge: false) &&
+            $0.frame.maxY >= screen.minY &&
+            $0.frame.maxY + sprites.idle.drawnBounds.height * scale <= screen.maxY
+        }) {
+            chosenPerch = perch
+            landing.y = Double(perch.frame.maxY)
+        }
+
+        position = landing
+        transition(to: .sleeping(SleepingContext(landing: landing, perch: chosenPerch, arrived: true)))
+    }
+
+    private func settleFocusSilentlyOnNewSpace(in screen: NSRect) {
+        nextFocusMicroActionAt = simTime + Double.random(in: 30...65)
+        if let choice = chooseFocusPerch(in: screen) {
+            position = choice.landing
+            facingRight = bodyCentre.x < screen.midX
+            let perch = ActivePerch(
+                id: choice.perch.id,
+                footX: choice.footX,
+                topY: choice.landing.y,
+                windowMinX: Double(choice.perch.frame.minX),
+                windowMaxX: Double(choice.perch.frame.maxX),
+                leaveAt: simTime + Double.random(in: 45...90),
+                nextMicroActionAt: simTime + Double.random(in: 30...65),
+                microAction: nil,
+                mood: sim.mood,
+                drowsy: isDrowsy
+            )
+            transition(to: .perched(perch))
+            return
+        }
+        let corner = focusCornerTarget(in: screen)
+        position = corner
+        facingRight = position.x < screen.midX
+        transitionToResting()
+    }
+
+    private func offScreenStartX(for edge: Perches.Edge, fullScreen: NSRect) -> Double {
+        let flightFrames = sprites.fly.isEmpty ? [sprites.idle] : sprites.fly
+        let maxDrawnX = flightFrames.map { Double($0.drawnBounds.maxX) }.max()
+            ?? Double(sprites.idle.drawnBounds.maxX)
+        let pad = 8.0
+        switch edge {
+        case .left:
+            return Double(fullScreen.minX) - maxDrawnX * scale - pad
+        case .right:
+            return Double(fullScreen.maxX) - (Double(Canvas.width) - maxDrawnX) * scale + pad
+        }
+    }
+
+    private func chooseSpaceEntryPerch(enteringFrom edge: Perches.Edge,
+                                       allowOppositeHalf: Bool,
+                                       cursor: CGPoint,
+                                       in screen: NSRect) -> PerchTarget? {
+        let candidates = usablePerchCandidates(in: screen)
+        guard !candidates.isEmpty else { return nil }
+
+        let preferLeft = (edge == .left)
+        let approachRight = preferLeft
+
+        func pickSpot(from candidate: (perch: Perch, spans: [ClosedRange<Double>]),
+                      restrictToEnteringHalf: Bool) -> PerchTarget? {
+            let edgeY = Double(candidate.perch.frame.maxY)
+            for span in candidate.spans {
+                let inset = min(26.0, (span.upperBound - span.lowerBound) * 0.25)
+                let lo = span.lowerBound + inset
+                let hi = span.upperBound - inset
+                guard lo <= hi else { continue }
+                let clampedFoot: Double
+                if restrictToEnteringHalf {
+                    let halfLo = preferLeft ? lo : max(lo, Double(screen.midX))
+                    let halfHi = preferLeft ? min(hi, Double(screen.midX)) : hi
+                    guard halfLo <= halfHi else { continue }
+                    clampedFoot = preferLeft
+                        ? min(halfHi, halfLo + Double.random(in: 0...min(60, halfHi - halfLo)))
+                        : max(halfLo, halfHi - Double.random(in: 0...min(60, halfHi - halfLo)))
+                } else {
+                    clampedFoot = preferLeft ? lo : hi
+                }
+                if hypot(clampedFoot - cursor.x, edgeY + 40 - cursor.y) < effectivePersonalSpace + 30 {
+                    continue
+                }
+                let landing = perchLandingPoint(footX: clampedFoot,
+                                                topY: edgeY,
+                                                approachRight: approachRight,
+                                                in: screen)
+                return PerchTarget(perch: candidate.perch, footX: clampedFoot, landing: landing)
+            }
+            return nil
+        }
+
+        for candidate in candidates.prefix(4) {
+            if let hit = pickSpot(from: candidate, restrictToEnteringHalf: true) {
+                return hit
+            }
+        }
+        if allowOppositeHalf {
+            for candidate in candidates.prefix(4) {
+                if let hit = pickSpot(from: candidate, restrictToEnteringHalf: false) {
+                    return hit
+                }
+            }
+        }
+        return nil
+    }
+
+    private func chooseSpaceEntryFloorTarget(enteringFrom edge: Perches.Edge,
+                                             cursor: CGPoint,
+                                             in screen: NSRect) -> CGPoint {
+        let limit = originBounds(in: screen)
+        let span = limit.x.upperBound - limit.x.lowerBound
+        let floor = floorY(in: screen)
+        let frac: Double = edge == .left
+            ? Double.random(in: 0.06...0.24)
+            : Double.random(in: 0.76...0.94)
+        var targetX = limit.x.lowerBound + span * frac
+        let facing: Bool = (edge == .left)
+        let targetCentreX = centreX(forOriginX: targetX, facingRight: facing)
+        if hypot(targetCentreX - cursor.x, floor - cursor.y) < effectivePersonalSpace + 20 {
+            let shiftedFrac: Double = edge == .left ? 0.28 : 0.72
+            let altFrac: Double = edge == .left ? 0.05 : 0.95
+            let cand1 = limit.x.lowerBound + span * shiftedFrac
+            let cand2 = limit.x.lowerBound + span * altFrac
+            let d1 = abs(centreX(forOriginX: cand1, facingRight: facing) - cursor.x)
+            let d2 = abs(centreX(forOriginX: cand2, facingRight: facing) - cursor.x)
+            targetX = d1 >= d2 ? cand1 : cand2
+        }
+        return CGPoint(x: targetX, y: floor)
+    }
+
+    private func advanceSpaceEntry(_ initialFlight: SpaceEntryFlight, dt: Double, screen: NSRect) {
+        var flight = initialFlight
+
+        if let perch = flight.targetPerch,
+           Perches.validate(perchID: perch.id,
+                            footX: perch.footX,
+                            expectedTopY: flight.landing.y,
+                            in: availablePerches) == nil {
+            flyTo(safeFloorTarget(in: screen))
+            return
+        }
+
+        switch flight.phase {
+        case .gliding, .flaring:
+            flight.elapsed += dt
+            let rawT = min(1.0, flight.elapsed / flight.duration)
+            // Quadratic ease-out: Coco crosses the bezel already at cruising speed and
+            // brakes smoothly as she reaches her landing spot.
+            let t = rawT * (2.0 - rawT)
+            let u = 1.0 - t
+
+            position = CGPoint(
+                x: u * u * flight.start.x + 2 * u * t * flight.control.x + t * t * flight.landing.x,
+                y: u * u * flight.start.y + 2 * u * t * flight.control.y + t * t * flight.landing.y
+            )
+
+            let remaining = max(0, flight.duration - flight.elapsed)
+            if flight.phase == .gliding, remaining <= Self.spaceEntryFlareDuration {
+                flight.phase = .flaring
+                if let flare = sprites.perchLand.first {
+                    animator.play(.still(flare))
+                }
+            }
+
+            if rawT >= 1.0 {
+                position = flight.landing
+                let settleFrames = Array(sprites.perchLand.dropFirst())
+                if !settleFrames.isEmpty {
+                    flight.phase = .touchingDown
+                    state = .spaceEntry(flight)
+                    animator.play(Clip(frames: settleFrames, fps: 10.0, loops: false))
+                } else {
+                    finishSpaceEntry(flight: flight, screen: screen)
+                }
+            } else {
+                state = .spaceEntry(flight)
+            }
+
+        case .touchingDown:
+            position = flight.landing
+            if animator.isFinished {
+                finishSpaceEntry(flight: flight, screen: screen)
+            }
+        }
+    }
+
+    private func finishSpaceEntry(flight: SpaceEntryFlight, screen: NSRect) {
+        if pendingFocusCelebration {
+            pendingFocusCelebration = false
+            facingRight = bodyCentre.x < screen.midX
+            celebrateFocus()
+            return
+        }
+        if let target = flight.targetPerch,
+           Perches.validate(perchID: target.id,
+                            footX: target.footX,
+                            expectedTopY: flight.landing.y,
+                            in: availablePerches) != nil {
+            let staySeconds = isDrowsy
+                ? Double.random(in: 30...60)
+                : (sim.mood == .sad ? Double.random(in: 20...48) : Double.random(in: 14...40))
+            let perch = ActivePerch(
+                id: target.id,
+                footX: target.footX,
+                topY: flight.landing.y,
+                windowMinX: target.windowMinX,
+                windowMaxX: target.windowMaxX,
+                leaveAt: simTime + staySeconds,
+                nextMicroActionAt: simTime + Double.random(in: 3.2...7.5),
+                microAction: nil,
+                mood: sim.mood,
+                drowsy: isDrowsy
+            )
+            transition(to: .perched(perch))
+            return
+        }
+        transitionToResting()
+    }
 }

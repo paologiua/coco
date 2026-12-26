@@ -21,7 +21,7 @@ final class CocoPanel: NSPanel {
         isFloatingPanel = false
         level = .statusBar
 
-        collectionBehavior = Self.everywhere
+        collectionBehavior = Self.spaceBound
         colorSpace = .sRGB
         backgroundColor = .clear
         isOpaque = false
@@ -31,19 +31,95 @@ final class CocoPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
-    /// Follow the human between desktops and sit over full-screen apps.
+    /// True when the active Space (e.g. a full-screen app Space) refused single-Space
+    /// attachment and we temporarily fell back to `.canJoinAllSpaces`.
+    private(set) var usingAllSpacesFallback = false
+
+    /// Private overlay Space used when the human selects "Stay fixed on screen".
+    private let overlaySpace = SkyLightOverlaySpace()
+
+    /// True while Coco is actively pinned in the SkyLight overlay Space.
+    var isPinnedInOverlaySpace: Bool { overlaySpace.isActive }
+
+    /// Bind Coco to the active Space rather than joining all Spaces at once.
+    ///
+    /// Without `.canJoinAllSpaces`, she rides out cleanly with the departing desktop
+    /// during a Space swipe instead of WindowServer sliding her away and abruptly popping
+    /// her back onto the new one. `AppDelegate` then brings her onto the new Space
+    /// deliberately (flying in from the edge, or fading in quietly when asleep/focusing).
+    static let spaceBound: NSWindow.CollectionBehavior =
+        [.moveToActiveSpace, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+
+    /// Collection behaviour used while `SkyLightOverlaySpace` manages Space membership.
+    static let pinnedOverlay: NSWindow.CollectionBehavior =
+        [.stationary, .fullScreenAuxiliary, .ignoresCycle]
+
+    /// Fallback behaviour if a Space (such as a full-screen app) refuses single-Space
+    /// attachment without `.canJoinAllSpaces`, or if SkyLight overlay attachment fails.
     static let everywhere: NSWindow.CollectionBehavior =
         [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
 
-    /// Show her, and re-state where she is allowed to be.
-    ///
-    /// Ordering a window out and back in binds it to whichever desktop it was shown on:
-    /// after `Hide Coco` and `Show Coco` she stopped following between Spaces and was
-    /// simply absent from the others. Setting the behaviour again on the way in is what
-    /// puts her back everywhere.
-    func showEverywhere() {
-        collectionBehavior = Self.everywhere
+    /// Attach Coco to whichever Space is currently active, optionally fading her in.
+    func showOnActiveSpace(fadeInDuration: TimeInterval? = nil) {
+        if overlaySpace.isActive {
+            overlaySpace.detach(self)
+            orderOut(nil)
+        }
+        setAlpha(fadeInDuration != nil ? 0 : 1)
+        collectionBehavior = Self.spaceBound
         orderFrontRegardless()
+        if isOnActiveSpace {
+            usingAllSpacesFallback = false
+        } else {
+            collectionBehavior = Self.everywhere
+            orderFrontRegardless()
+            usingAllSpacesFallback = true
+        }
+        if let duration = fadeInDuration {
+            fadeIn(duration: duration)
+        }
+    }
+
+    /// Pin Coco in a fixed overlay Space above desktop swipe transitions so she stays
+    /// still on screen while desktops slide underneath. Falls back cleanly to `.everywhere`
+    /// if the private SkyLight symbols are unavailable.
+    func showPinnedOverlay() {
+        setAlpha(1)
+        collectionBehavior = Self.pinnedOverlay
+        orderFrontRegardless()
+        if overlaySpace.attach(self) {
+            usingAllSpacesFallback = false
+        } else {
+            collectionBehavior = Self.everywhere
+            orderFrontRegardless()
+            usingAllSpacesFallback = true
+        }
+    }
+
+    /// Detach from any SkyLight overlay Space (call on hide, mode switch, and app quit).
+    func detachFromOverlay() {
+        overlaySpace.detach(self)
+    }
+
+    private func setAlpha(_ value: CGFloat) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = value
+        }
+    }
+
+    private func fadeIn(duration: TimeInterval) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
+    }
+
+    // Never clamp off-screen origins back onto the display: Coco intentionally starts
+    // just past the monitor bezel when flying into a newly activated Space.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 
     // A panel that can never become key cannot hold a text insertion point. That is the

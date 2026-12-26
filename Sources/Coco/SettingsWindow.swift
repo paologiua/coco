@@ -13,6 +13,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let dayPopup = NSPopUpButton()
     private let focusDurationPopup = NSPopUpButton()
     private var focusDurationValues: [Int] = SavedState.focusDurationPresets
+    private let spaceSwitchPopup = NSPopUpButton()
     private let loginCheck = NSButton(checkboxWithTitle: "Start Coco when I log in", target: nil, action: nil)
     private let updateModePopup = NSPopUpButton()
     private let checkUpdatesButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
@@ -24,18 +25,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Called with the new state so the app can persist it and react.
     var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
                     _ scale: Int, _ resetOnNextLaunch: Bool,
-                    _ updateMode: UpdateMode, _ focusDurationMinutes: Int) -> Void)?
+                    _ updateMode: UpdateMode, _ focusDurationMinutes: Int,
+                    _ spaceSwitchBehavior: SpaceSwitchBehavior) -> Void)?
     /// Called when the user clicks "Check for Updates…".
     var onCheckForUpdates: (() -> Void)?
 
     func show(month: Int?, day: Int?, launchAtLogin: Bool, scale: Int,
               resetOnNextLaunch: Bool, updateMode: UpdateMode,
-              focusDurationMinutes: Int, version: String) {
+              focusDurationMinutes: Int,
+              spaceSwitchBehavior: SpaceSwitchBehavior,
+              version: String) {
         if window == nil { build() }
         monthPopup.selectItem(at: month ?? 0)      // index 0 is "Not set"
         rebuildDays()
         if let day { dayPopup.selectItem(at: day - 1) }
         rebuildFocusDurations(selecting: focusDurationMinutes)
+        spaceSwitchPopup.selectItem(at: SpaceSwitchBehavior.allCases.firstIndex(of: spaceSwitchBehavior) ?? 0)
         loginCheck.state = launchAtLogin ? .on : .off
         updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
         versionLabel.stringValue = "Version \(version)"
@@ -79,6 +84,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         focusDurationPopup.action = #selector(changed)
         let focusRow = NSStackView(views: [label("Focus"), focusDurationPopup])
         focusRow.spacing = 8
+
+        spaceSwitchPopup.addItems(withTitles: [
+            "Fly in on switch",
+            "Stay fixed on screen",
+        ])
+        spaceSwitchPopup.target = self
+        spaceSwitchPopup.action = #selector(changed)
+        let spaceSwitchRow = NSStackView(views: [label("Desktops"), spaceSwitchPopup])
+        spaceSwitchRow.spacing = 8
 
         loginCheck.target = self
         loginCheck.action = #selector(changed)
@@ -125,6 +139,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         content.addArrangedSubview(birthdayRow)
         content.addArrangedSubview(focusRow)
+        content.addArrangedSubview(spaceSwitchRow)
         content.addArrangedSubview(loginCheck)
         content.addArrangedSubview(updateRule)
         content.addArrangedSubview(updatesRow)
@@ -134,7 +149,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         content.addArrangedSubview(resetCheck)
         content.addArrangedSubview(resetNote)
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
                               styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         window.title = "Coco"
@@ -203,6 +218,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let mode = UpdateMode.allCases[modeIndex]
         let focusIndex = max(0, min(focusDurationPopup.indexOfSelectedItem, focusDurationValues.count - 1))
         let focusMinutes = focusDurationValues[focusIndex]
+        let spaceIndex = max(0, min(spaceSwitchPopup.indexOfSelectedItem, SpaceSwitchBehavior.allCases.count - 1))
+        let spaceBehavior = SpaceSwitchBehavior.allCases[spaceIndex]
         onChange?(isSet ? month : nil,
                   isSet ? dayPopup.indexOfSelectedItem + 1 : nil,
                   loginCheck.state == .on,
@@ -211,7 +228,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                   1,
                   resetCheck.state == .on,
                   mode,
-                  focusMinutes)
+                  focusMinutes,
+                  spaceBehavior)
     }
 
     /// Verified to work with an ad-hoc signature — the API requires a valid signature,
