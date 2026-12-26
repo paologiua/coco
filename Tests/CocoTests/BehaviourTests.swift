@@ -2022,4 +2022,133 @@ struct BehaviourTests {
             #expect(!sadDriver.isHopping)
         }
     }
+
+    // MARK: - Need-aware, Drowsy & Simulated-Clock FSM Behaviour
+
+    @Test func hungryCocoForagesOnFloorWhileFullCocoDoesNot() throws {
+        let farCursor = CGPoint(x: -5000, y: -5000)
+
+        // Hungry Coco (< 40) occasionally pecks the floor foraging for crumbs.
+        var hungryState = SavedState.fresh(now: now)
+        hungryState.needs.hunger = 25
+        let hungryDriver = try makeDriver(Simulation(state: hungryState))
+        hungryDriver.moveTo(CGPoint(x: 400, y: hungryDriver.floorY(in: screen)))
+
+        var sawForage = false
+        for i in 0..<1800 {
+            hungryDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                              cursor: farCursor, screen: screen)
+            if hungryDriver.behaviour == .resting && hungryDriver.frame.name.hasPrefix("peck_") {
+                sawForage = true
+                break
+            }
+        }
+        #expect(sawForage, "expected hungry Coco to occasionally forage by pecking the floor")
+
+        // Well-fed Coco never spontaneously pecks the floor.
+        let fullDriver = try makeDriver(Simulation(state: .fresh(now: now)))
+        fullDriver.moveTo(CGPoint(x: 400, y: fullDriver.floorY(in: screen)))
+        var fullForaged = false
+        for i in 0..<600 {
+            fullDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                            cursor: farCursor, screen: screen)
+            if fullDriver.behaviour == .resting && fullDriver.frame.name.hasPrefix("peck_") {
+                fullForaged = true
+            }
+        }
+        #expect(!fullForaged, "well-fed Coco should not spontaneously forage on the floor")
+    }
+
+    @Test func lonelyCocoToleratesCloserCursorAndPrefersFrontmostWindow() throws {
+        // Low affection (< 45) lowers personalSpace and waryDistance so Coco lets the
+        // human come closer without bolting.
+        var lonelyState = SavedState.fresh(now: now)
+        lonelyState.needs.affection = 25
+        let lonelyDriver = try makeDriver(Simulation(state: lonelyState))
+        lonelyDriver.moveTo(CGPoint(x: 400, y: lonelyDriver.floorY(in: screen)))
+        lonelyDriver.stay(for: 60)
+
+        // At 90 pt distance: a normal Coco (< 110) startles immediately, while a lonely
+        // Coco (effectivePersonalSpace = 75, effectiveWaryDistance = 155) only gets wary.
+        let mediumCursor = CGPoint(x: lonelyDriver.bodyCentre.x + 90, y: lonelyDriver.bodyCentre.y)
+        lonelyDriver.tick(dt: 0.1, now: now.addingTimeInterval(0.1), cursor: mediumCursor, screen: screen)
+        #expect(lonelyDriver.behaviour == .wary,
+                "lonely Coco should stay wary at 90 pt instead of immediately fleeing")
+
+        // Normal high-affection Coco at the exact same 90 pt distance immediately flees.
+        let normalDriver = try makeDriver(Simulation(state: .fresh(now: now)))
+        normalDriver.moveTo(CGPoint(x: 400, y: normalDriver.floorY(in: screen)))
+        normalDriver.stay(for: 60)
+        let normalCursor = CGPoint(x: normalDriver.bodyCentre.x + 90, y: normalDriver.bodyCentre.y)
+        normalDriver.tick(dt: 0.1, now: now.addingTimeInterval(0.1), cursor: normalCursor, screen: screen)
+        #expect(normalDriver.behaviour == .flying || normalDriver.behaviour == .walking,
+                "normal Coco should immediately flee at 90 pt")
+
+        // When choosing among multiple windows, lonely Coco prefers the frontmost window.
+        let frontWindow = Perch(id: 301,
+                                frame: CGRect(x: 150, y: 120, width: 320, height: 280),
+                                exposedTopSpans: [242...434],
+                                unoccludedTopSpans: [150...470],
+                                isApplicationWindow: true)
+        let backWindow = Perch(id: 302,
+                               frame: CGRect(x: 520, y: 120, width: 320, height: 280),
+                               exposedTopSpans: [612...804],
+                               unoccludedTopSpans: [520...840],
+                               isApplicationWindow: true)
+        let perchDriver = try makeDriver(Simulation(state: lonelyState), withPerchLand: true)
+        perchDriver.moveTo(CGPoint(x: 40, y: 0))
+        perchDriver.availablePerches = [frontWindow, backWindow]
+        var landedX: Double?
+        for i in 0..<2400 {
+            perchDriver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
+                             cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if perchDriver.behaviour == .perched {
+                landedX = perchDriver.bodyCentre.x
+                break
+            }
+        }
+        let x = try #require(landedX, "expected lonely Coco to perch on a window")
+        #expect(x >= 150 && x <= 470, "expected lonely Coco to pick the frontmost window, landed at x=\(x)")
+    }
+
+    @Test func drowsyCocoStaysPerchedWithoutVoluntarilyDeparting() throws {
+        var drowsyState = SavedState.fresh(now: now)
+        drowsyState.needs.energy = 24
+        let driver = try makeDriver(Simulation(state: drowsyState), withPerchLand: true)
+        let window = Perch(id: 305,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           unoccludedTopSpans: [200...700],
+                           isApplicationWindow: true)
+        dropOntoWindow(driver, window: window, at: now)
+        #expect(driver.behaviour == .perched)
+
+        // Tick well past a normal perch stay (~120s): drowsy Coco stays cozily put instead
+        // of voluntarily flying off right before Deep Sleep.
+        for i in 0..<1200 {
+            driver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            #expect(driver.behaviour == .perched)
+        }
+    }
+
+    @Test func wallClockJumpDoesNotPrematurelyExpireBehaviourTimers() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)), withPerchLand: true)
+        let window = Perch(id: 306,
+                           frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+                           exposedTopSpans: [292...664],
+                           unoccludedTopSpans: [200...700],
+                           isApplicationWindow: true)
+        dropOntoWindow(driver, window: window, at: now)
+        #expect(driver.behaviour == .perched)
+
+        // Simulate waking up 10 hours later on the wall clock with normal live `dt = 0.05`:
+        // because timers run on `simTime` rather than `Date()`, Coco remains calmly perched.
+        let tenHoursLater = now.addingTimeInterval(10 * 3600)
+        for i in 0..<20 {
+            driver.tick(dt: 0.05, now: tenHoursLater.addingTimeInterval(Double(i) * 0.05),
+                        cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            #expect(driver.behaviour == .perched)
+        }
+    }
 }

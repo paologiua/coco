@@ -21,21 +21,24 @@ final class Simulation {
     /// Ephemeral deadline for an active Focus session (not persisted across launches).
     private(set) var focusUntil: Date?
     private var focusCompletedPending = false
-
-
-    /// However long Coco was left alone, at most this much decay is charged on return.
-    /// Uncapped decay is what gets tamagotchis uninstalled; freezing time while quit
-    /// feels fake.
-    static let catchUpCapHours = 12.0
+    /// When set, the simulation is frozen (system standby, locked screen, hidden, or
+    /// unhatched). `advance(to:)` becomes a no-op until `resume(at:)` shifts active
+    /// deadlines forward by the paused span.
+    private var pausedAt: Date?
+    var isPaused: Bool { pausedAt != nil }
 
     /// Energy thresholds for the two sleeps.
     static let deepSleepBelow = 20.0
     static let wakesAbove = 60.0
 
-    /// A single `advance` covering more than this did not happen while Coco was on
-    /// screen: the Mac was asleep or she was not running. The live tick is about a
-    /// second, so nothing normal comes close.
+    /// Any single `advance` gap longer than this is treated as offline/standby time
+    /// rather than live ticking, and freezes Coco's state instead of charging decay or
+    /// recovery. Normal live ticks happen every ~1s (and tests step up to 60s).
     static let notTickingAbove = 2.0 / 60
+
+    /// Need thresholds used by `BehaviourDriver` to express individual needs distinctly.
+    static let hungryBelow = 40.0
+    static let cravesAffectionBelow = 45.0
 
     /// Petting has to be able to outrun Affection, which now falls by 33 points an
     /// hour: a cap below that would make her impossible to keep happy however much
@@ -71,6 +74,8 @@ final class Simulation {
     var needs: Needs { state.needs }
     var mood: Mood { Mood.derived(from: state.needs) }
     var sleep: SleepState { state.sleep }
+    var isHungry: Bool { state.needs.hunger < Self.hungryBelow }
+    var cravesAffection: Bool { state.needs.affection < Self.cravesAffectionBelow }
     var canFeed: Bool { state.sleep == .awake && state.needs.hunger < 100 }
     var canPlaySeedCatch: Bool { state.sleep == .awake && state.needs.energy >= 15 }
     var isFocusing: Bool { focusUntil != nil }
@@ -91,37 +96,76 @@ final class Simulation {
         self.state = state
     }
 
-    // MARK: - Time
+    // MARK: - Time & Pause
 
-    /// Charge elapsed time against the Needs and re-evaluate sleep.
-    func advance(to now: Date) {
-        let raw = now.timeIntervalSince(state.lastUpdate) / 3600
-        // A backwards clock — a timezone change, a manual adjustment — must never
-        // credit Coco with negative time.
-        let elapsed = max(0, raw)
+    /// Freeze Coco's state (e.g. before macOS standby, screen sleep/lock, or hiding).
+    /// Any live seconds before `now` within a normal tick are accounted for first.
+    func pause(at now: Date) {
+        guard pausedAt == nil else { return }
+        advance(to: now)
+        pausedAt = now
+    }
 
-        let charged = min(elapsed, Self.catchUpCapHours)
-        var needs = state.needs
-        // Hunger is a clock and runs whatever happens: those hours without food were
-        // real, and it is the night's share of it that leaves her wanting breakfast.
-        needs.hunger -= 100 / Needs.Decay.hungerHours * charged
+    /// Resume Coco after a pause, shifting every active deadline forward so standby,
+    /// lock screen, or hidden time never alters her Needs, Sleep state, or Focus timer.
+    func resume(at now: Date) {
+        guard let started = pausedAt else { return }
+        pausedAt = nil
+        let pausedDuration = max(0, now.timeIntervalSince(started))
+        shiftActiveClocks(by: pausedDuration, anchorTo: now)
+    }
 
-        // Affection and Energy are not clocks, and must know whether the app was
-        // actually on screen. A closed lid used to be charged as time spent awake — the
-        // full 12-hour cap of it — so a night cost 75 Energy and she was found flat out
-        // every morning. Affection has the same problem far worse: at three hours to
-        // empty, twelve hours of catch-up is four whole bars, so a night would zero it
-        // every single day no matter what anyone did. She misses you while she is there
-        // with you; time she was not running is time she was not with you at all.
-        if elapsed > Self.notTickingAbove {
-            needs.energy += 100 / Needs.Decay.energyDeepSleepHours * charged
-        } else {
-            needs.affection -= 100 / Needs.Decay.affectionHours * charged
-            switch state.sleep {
-            case .awake: needs.energy -= 100 / Needs.Decay.energyAwakeHours * charged
-            case .nap:   needs.energy += 100 / Needs.Decay.energyNapHours * charged
-            case .deep:  needs.energy += 100 / Needs.Decay.energyDeepSleepHours * charged
+    /// Re-anchor persisted timestamps on launch after the app was quit or the Mac was
+    /// powered off, preserving Coco's exact Needs, Sleep state, and active timers.
+    func resumeAfterRelaunch(at now: Date) {
+        let offline = max(0, now.timeIntervalSince(state.lastUpdate))
+        shiftActiveClocks(by: offline, anchorTo: now)
+    }
+
+    private func shiftActiveClocks(by delta: TimeInterval, anchorTo now: Date) {
+        if delta > 0 {
+            if let until = state.forcedSleepUntil {
+                state.forcedSleepUntil = until.addingTimeInterval(delta)
             }
+            state.pettingWindowStart = state.pettingWindowStart.addingTimeInterval(delta)
+            if let until = focusUntil {
+                focusUntil = until.addingTimeInterval(delta)
+            }
+        }
+        state.lastUpdate = now
+    }
+
+    /// Charge live elapsed time against the Needs and re-evaluate sleep.
+    ///
+    /// While paused, on a backwards clock jump, or across an offline/standby gap larger
+    /// than `notTickingAbove`, Coco's state is strictly frozen and active deadlines are
+    /// shifted forward instead of charging decay or recovery.
+    func advance(to now: Date) {
+        guard pausedAt == nil else { return }
+
+        let rawSeconds = now.timeIntervalSince(state.lastUpdate)
+        // A backwards clock — a timezone change, a manual adjustment — must never
+        // credit Coco with negative time or stall future ticks.
+        if rawSeconds <= 0 {
+            state.lastUpdate = now
+            return
+        }
+
+        let elapsed = rawSeconds / 3600
+        // Fallback freeze guard: if a large gap occurred without an explicit pause
+        // notification (e.g. missed wake, process suspension, relaunch), freeze state.
+        if elapsed > Self.notTickingAbove {
+            shiftActiveClocks(by: rawSeconds, anchorTo: now)
+            return
+        }
+
+        var needs = state.needs
+        needs.hunger -= 100 / Needs.Decay.hungerHours * elapsed
+        needs.affection -= 100 / Needs.Decay.affectionHours * elapsed
+        switch state.sleep {
+        case .awake: needs.energy -= 100 / Needs.Decay.energyAwakeHours * elapsed
+        case .nap:   needs.energy += 100 / Needs.Decay.energyNapHours * elapsed
+        case .deep:  needs.energy += 100 / Needs.Decay.energyDeepSleepHours * elapsed
         }
         needs.clampAll()
 
@@ -132,8 +176,8 @@ final class Simulation {
         if let until = focusUntil, now >= until {
             focusUntil = nil
             // Only celebrate when the timer ran out live while Coco was awake on screen;
-            // a focus session left behind across a closed lid or sleep ends silently.
-            if elapsed <= Self.notTickingAbove, state.sleep == .awake {
+            // a focus session that expires while Coco is asleep ends silently.
+            if state.sleep == .awake {
                 focusCompletedPending = true
             }
         }
@@ -146,7 +190,7 @@ final class Simulation {
     /// Only while she is awake: the flight to a perch happens with sleep already
     /// requested, and charging it would fight the recovery that is the point of it.
     func spendFlightEnergy(seconds: Double) {
-        guard state.sleep == .awake, seconds > 0 else { return }
+        guard pausedAt == nil, state.sleep == .awake, seconds > 0 else { return }
         let extra = Needs.Decay.flyingCostMultiplier - 1
         state.needs.energy -= 100 / Needs.Decay.energyAwakeHours * extra * (seconds / 3600)
         state.needs.clampAll()
@@ -154,28 +198,28 @@ final class Simulation {
 
     /// The machine has been idle long enough that Coco dozes off.
     func machineWentIdle() {
+        guard pausedAt == nil else { return }
         if state.sleep == .awake { state.sleep = .nap }
     }
 
     /// The human touched the Mac. Ends a nap; a deep sleep is unmoved.
     func humanReturned() {
+        guard pausedAt == nil else { return }
         if state.sleep == .nap { state.sleep = .awake }
     }
 
     private func updateSleep(now: Date) {
         // A hand-asked nap runs its course before the energy rules get a say, and then
-        // it ends. Falling through to the energy rules would hold her under until 60,
-        // so asking for a five-minute nap while she was tired used to put her out for
-        // hours. If she is still exhausted the ordinary rule below puts her back to
-        // sleep on the next advance — which now costs about twelve minutes, not an
-        // afternoon, so letting that happen is honest rather than punishing.
+        // it ends cleanly — unless energy is still below the exhaustion threshold, in
+        // which case she continues smoothly in deep sleep instead of waking for one
+        // tick only to immediately collapse again.
         if let until = state.forcedSleepUntil {
             if now < until {
                 state.sleep = .deep
                 return
             }
             state.forcedSleepUntil = nil
-            state.sleep = .awake
+            state.sleep = state.needs.energy < Self.deepSleepBelow ? .deep : .awake
             return
         }
         switch state.sleep {
@@ -349,7 +393,8 @@ final class Simulation {
 
     func focusRemaining(at now: Date) -> TimeInterval? {
         guard let until = focusUntil else { return nil }
-        let remaining = until.timeIntervalSince(now)
+        let effectiveNow = pausedAt ?? now
+        let remaining = until.timeIntervalSince(effectiveNow)
         return remaining > 0 ? remaining : nil
     }
 

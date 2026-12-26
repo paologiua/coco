@@ -13,11 +13,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// arc and Coco's intercept swoop move smoothly in lockstep.
     private static let activeGameHz = 30.0
     /// Asleep she has nowhere to be, but the Zzz still have to rise smoothly, so the
-    /// loop slows rather than stopping. Hidden, there is genuinely nothing to draw.
+    /// loop slows rather than stopping. When paused (standby, screen lock, hidden, or
+    /// unhatched) the timer is stopped completely.
     private static let asleepHz = 4.0
-    private static let hiddenHz = 1.0
     /// How long the Mac must sit untouched before Coco takes a nap.
     private static let idleNapSeconds = 15.0 * 60
+
+    /// Active reasons Coco's simulation and behaviour loop are frozen. The loop runs
+    /// only when this set is empty, so overlapping events (e.g. lock + display sleep +
+    /// system standby) keep her frozen until every reason clears.
+    private enum PauseReason: Hashable {
+        case unhatched
+        case hidden
+        case systemSleep
+        case screenSleep
+        case screenLocked
+    }
+
+    private var pauseReasons: Set<PauseReason> = []
+    /// Wall-clock time when the simulation last became live, used to prevent stale
+    /// pre-sleep/pre-launch system idle counters from immediately triggering an idle nap.
+    private var resumedAt: Date?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
 
     private var panel: CocoPanel!
     private var view: SpriteView!
@@ -106,36 +124,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             store.save(loaded)
             NSLog("Coco: state reset on launch")
         }
+        let launchNow = Date()
         sim = Simulation(state: loaded)
-        sim.advance(to: Date())            // charge the time she was not running
+        // Re-anchor timestamps on launch without charging offline decay or recovery:
+        // time while Coco was quit or the Mac was off leaves her state untouched.
+        sim.resumeAfterRelaunch(at: launchNow)
         store.save(sim.state)
 
         scale = Self.defaultScale
         buildPanel()
         buildStatusItem()
         showMood()
+        installSystemObservers()
+
+        windowObserver.start()
+        refreshLaunchAtLoginAfterUpdateIfNeeded()
+        configureUpdateSchedule()
+
+        if !hasHatched { pauseReasons.insert(.unhatched) }
+        if sim.state.hidden { pauseReasons.insert(.hidden) }
+        if pauseReasons.isEmpty {
+            resumedAt = launchNow
+            retime(to: targetTickHz())
+        } else {
+            sim.pause(at: launchNow)
+        }
+        startHatchingIfNeeded()
+    }
+
+    private func installSystemObservers() {
+        let ws = NSWorkspace.shared.notificationCenter
         // macOS can quietly bind a window to one desktop when it is ordered out and
         // back in, and she is ordered out every time she is hidden. Re-stating it on
         // every switch costs nothing and means a desktop she is missing from fixes
         // itself the moment you arrive on it.
-        NSWorkspace.shared.notificationCenter.addObserver(
+        workspaceObservers.append(ws.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.hasHatched, !self.sim.state.hidden else { return }
                 self.panel.showEverywhere()
             }
-        }
+        })
+        workspaceObservers.append(ws.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.addPauseReason(.systemSleep) }
+        })
+        workspaceObservers.append(ws.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.removePauseReason(.systemSleep) }
+        })
+        workspaceObservers.append(ws.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.addPauseReason(.screenSleep) }
+        })
+        workspaceObservers.append(ws.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.removePauseReason(.screenSleep) }
+        })
 
-        // The loop starts when she does. An egg has nothing to animate, nowhere to walk
-        // and no idleness to notice, and the hatching runs off a timer of its own — so
-        // on a first launch this is started by `onHatched` instead. Hunger loses nothing
-        // by it: `advance` charges real elapsed time whenever it is next called.
-        windowObserver.start()
-        refreshLaunchAtLoginAfterUpdateIfNeeded()
-        configureUpdateSchedule()
-        if hasHatched { retime(to: Self.awakeHz) }
-        startHatchingIfNeeded()
+        let dnc = DistributedNotificationCenter.default()
+        distributedObservers.append(dnc.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.addPauseReason(.screenLocked) }
+        })
+        distributedObservers.append(dnc.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsUnlocked"),
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.removePauseReason(.screenLocked) }
+        })
+    }
+
+    private func addPauseReason(_ reason: PauseReason) {
+        let wasPaused = !pauseReasons.isEmpty
+        pauseReasons.insert(reason)
+        guard !wasPaused else { return }
+        let now = Date()
+        interaction.finish()
+        sim.pause(at: now)
+        store.save(sim.state)
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func removePauseReason(_ reason: PauseReason) {
+        guard pauseReasons.remove(reason) != nil else { return }
+        guard pauseReasons.isEmpty else { return }
+        let now = Date()
+        sim.resume(at: now)
+        resumedAt = now
+        store.save(sim.state)
+        updateFocusDisplay(now: now)
+        showMood()
+        retime(to: targetTickHz())
+    }
+
+    private func targetTickHz() -> Double {
+        if driver.behaviour == .sleeping { return Self.asleepHz }
+        if interactionKind == .seedCatch { return Self.activeGameHz }
+        return Self.awakeHz
     }
 
     /// The very first launch: she is not on the screen yet, she is in an egg.
@@ -158,9 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.view.facingRight = self.driver.facingRight
             self.view.display()
             self.sim.markFirstLaunchDone()
+            self.removePauseReason(.unhatched)
             self.store.save(self.sim.state)
             if !self.sim.state.hidden { self.panel.showEverywhere() }
-            self.retime(to: Self.awakeHz)
         }
         hatching.offer(on: screen)
     }
@@ -772,8 +864,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sim.setHidden(!sim.state.hidden)
         if sim.state.hidden {
             stopFocusUI(at: Date())
+            addPauseReason(.hidden)
             panel.orderOut(nil)
         } else {
+            removePauseReason(.hidden)
             panel.showEverywhere()
         }
         store.save(sim.state)
@@ -946,6 +1040,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// dead for as long as it is up: Coco froze mid-step every time her own menubar was
     /// opened, which is precisely when someone is looking at her.
     private func retime(to hz: Double) {
+        guard pauseReasons.isEmpty else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
         guard hz != runningHz || timer == nil else { return }
         runningHz = hz
         timer?.invalidate()
@@ -957,6 +1056,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func step() {
+        guard pauseReasons.isEmpty else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
         ticks += 1
         let now = Date()
         let dt = 1 / runningHz
@@ -964,7 +1068,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ticks % Int(runningHz) == 0 {
             // Wake from an idle nap before advancing so returning right as Focus expires
             // still delivers the break celebration.
-            updateNapFromMachineIdle()
+            updateNapFromMachineIdle(now: now)
             sim.advance(to: now)
             if sim.consumeFocusCompletion() {
                 interaction.finish()
@@ -980,10 +1084,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             store.save(sim.state)
         }
 
-        guard !sim.state.hidden else {
-            retime(to: Self.hiddenHz)
-            return
-        }
         let screen = currentScreen().visibleFrame
         let observerMode: WindowObserver.Mode
         if isDragging || interactionKind != nil {
@@ -1017,10 +1117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if origin != panel.frame.origin { panel.setFrameOrigin(origin) }
 
         updateClickThrough()
-        let targetHz = driver.behaviour == .sleeping
-            ? Self.asleepHz
-            : (interactionKind == .seedCatch ? Self.activeGameHz : Self.awakeHz)
-        retime(to: targetHz)
+        retime(to: targetTickHz())
     }
 
     /// Screen currently containing Coco's drawn body (supports multi-monitor and negative
@@ -1038,12 +1135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var emissionPoint: CGPoint { driver.emissionPoint }
 
     /// No permissions needed for this — unlike anything that inspects other apps.
-    private func updateNapFromMachineIdle() {
+    private func updateNapFromMachineIdle(now: Date) {
         let anyEvent = CGEventType(rawValue: ~0)!
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
-        if idle >= Self.idleNapSeconds {
+        let systemIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
+        // Clamp against time since last resume so waking from standby/lock never
+        // immediately naps Coco because the OS idle counter includes sleep duration.
+        let sinceResume = resumedAt.map { max(0, now.timeIntervalSince($0)) } ?? .infinity
+        let effectiveIdle = min(systemIdle, sinceResume)
+        if effectiveIdle >= Self.idleNapSeconds {
             sim.machineWentIdle()
-        } else {
+        } else if systemIdle < Self.idleNapSeconds {
             sim.humanReturned()
         }
     }
@@ -1155,6 +1256,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         interaction.finish()
+        timer?.invalidate()
+        timer = nil
+        let ws = NSWorkspace.shared.notificationCenter
+        workspaceObservers.forEach { ws.removeObserver($0) }
+        workspaceObservers.removeAll()
+        let dnc = DistributedNotificationCenter.default()
+        distributedObservers.forEach { dnc.removeObserver($0) }
+        distributedObservers.removeAll()
         windowObserver.stop()
         updater.stopSchedule()
         sim.advance(to: Date())

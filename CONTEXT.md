@@ -8,28 +8,21 @@ The bird herself. One instance, always present while the app runs. She is a *com
 
 ## Need
 
-A quantity that falls on its own with the passage of **real** time and is raised by an **Action**. Coco has exactly three:
+A quantity that falls on its own while Coco is actively on screen and is raised by an **Action**. Coco has exactly three:
 
-The three run on deliberately different clocks, and which clock a Need is on is the
-whole of its character:
-
-- **Hunger** — empties in **5 hours**, raised **one bar segment at a time** by feeding
+- **Hunger** — empties in **5 hours** of active screen time, raised **one bar segment at a time** by feeding
   (+10) and in smaller bites by **Toss Berry** (+8 caught mid-air, +5 pecked off the floor).
-  She picks at food all day the way a bird does; a beakful is not a meal. It is a true
-  clock: it runs whether or not the app is on screen, so any absence past five hours
-  finds her empty.
-- **Affection** — empties in **3 hours**, the fastest thing in the model. Raised by
+  She picks at food all day the way a bird does; a beakful is not a meal.
+- **Affection** — empties in **3 hours** of active screen time, the fastest thing in the model. Raised by
   playing (+60), by **Toss Berry** (+14 mid-air catch, +5 ground peck), and by petting
-  (+8 a touch, up to 60 an hour). It is **not** a clock:
-  it falls only while the app is actually on screen, because she misses you while she
-  is *with* you. Charged against a shut lid it would read zero every morning whatever
-  anyone did.
-- **Energy** — empties in **8 hours awake**, restored only by sleeping. Also not a
-  clock: time the app was not running is time she was not awake for, so it rests her.
+  (+8 a touch, up to 60 per rolling window).
+- **Energy** — empties in **8 hours awake**, restored only by sleeping.
   Sitting still is the cheap case — **flying costs three times as much**, charged as it
   happens, so a bird that has spent the afternoon in the air is genuinely tired. Playing
   costs 20 outright on top of the flying the game itself makes her do; **Toss Berry**
   costs 4 per mid-air catch (2 per ground peck) on top of flight.
+
+All three Needs — along with sleep state, Focus countdown, and behaviour timers — **freeze completely** whenever the Mac is in standby, powered off, screen-locked/display-asleep, or while Coco is hidden or still unhatched.
 
 Needs measure *what Coco lacks attention in*, not what she deserves. A Need at its floor changes how she looks and moves; it never changes whether she is there.
 
@@ -56,9 +49,7 @@ Unhatched is the strongest of the three. Petting goes with it, and so does Hide:
 is out of the egg there is no bird on screen to click, to drag, or to put away. A first
 launch is an egg and a single click on it, and that click is the only one the app answers.
 
-Nothing is running behind it either — the loop starts when she does. The hours an egg
-sits unhatched are charged to Hunger the moment she comes out, exactly as any other hours
-the app was not running are.
+Nothing is running behind it either — the loop starts when she does, and her state stays frozen until she hatches.
 
 ## Behaviour
 
@@ -75,13 +66,9 @@ The distinction exists so that Energy can actually recover: a sleep that any mou
 
 They also **recover at different rates**, which is the lever that decides how often Coco is seen asleep. Deep Sleep fills her in half an hour, so an episode lasts about twelve minutes — long enough to watch, short enough not to be a lock-out, and Feed and Play are both refused throughout. A Nap is worth far less: at the Deep Sleep rate a lunch break would refill her, she would never fall below the threshold again, and the sleeping pose, the perching and the startle would only ever happen with nobody watching.
 
-## Catch-up
+## Standby, Shutdown & Pause
 
-What happens to Needs across time when the app was not running — the Mac was asleep, or Coco was quit. Decay is charged against real elapsed time but **capped**, so a long absence costs no more than a short one. A long absence is no longer greeted: see below.
-
-Only **Hunger** decays across it: those hours without food were real. **Affection is frozen** and **Energy is restored** — a closed lid is neither a waking hour nor an hour spent ignoring her. Without the Energy rule a night was charged as twelve hours awake, and she was found flat out every morning, asleep until nearly lunchtime; without the Affection rule the same night would empty a three-hour bar four times over.
-
-The **12-hour cap** now has almost nothing left to do: five hours already empties Hunger, so capping the charge changes no outcome. It survives as the guarantee that a long absence is never worse than a medium one.
+Whenever the Mac goes into standby, powers off, locks or puts its display to sleep, or while Coco is hidden or unhatched, **nothing changes**: Needs, Mood, Sleep state, Focus countdown, petting window, and every autonomous behaviour timer freeze in place and resume seamlessly from the exact same point when you return.
 
 The greeting that used to mark a long absence is gone, along with every other speech
 bubble: the welcome, the reunion and the birthday line. Coco says things by doing them

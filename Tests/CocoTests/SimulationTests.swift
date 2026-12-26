@@ -21,39 +21,100 @@ struct SimulationTests {
 
     func hours(_ n: Double) -> Date { epoch.addingTimeInterval(n * 3600) }
 
-    // MARK: - Decay
-
-    @Test func hungerEmptiesInFiveHours() {
-        let half = sim(); half.advance(to: hours(2.5))
-        #expect(abs(half.needs.hunger - 50) < 0.001)
-        let empty = sim(); empty.advance(to: hours(5))
-        #expect(empty.needs.hunger == 0)
+    /// Helper to simulate live ticking one minute at a time for `minutes` minutes.
+    func tickMinutes(_ s: Simulation, _ minutes: Int, from start: Date? = nil) {
+        let base = start ?? epoch
+        for minute in 1...minutes {
+            s.advance(to: base.addingTimeInterval(Double(minute) * 60))
+        }
     }
 
-    @Test func affectionOnlyFallsWhileSheIsOnScreen() {
-        // A shut lid is not time spent ignoring her. At three hours to empty, charging
-        // a night against Affection would leave it at zero every single morning
-        // whatever anyone did, because twelve hours of catch-up is four whole bars.
-        let closed = sim()
-        closed.advance(to: hours(10))
-        #expect(closed.needs.affection == 100)
-        #expect(closed.needs.hunger == 0)      // Hunger is a clock and runs regardless
+    // MARK: - Decay
 
-        // Ticking a minute at a time, it falls faster than anything else in the model.
+    @Test func hungerEmptiesInFiveHoursOfLiveTime() {
+        let half = sim()
+        tickMinutes(half, 150) // 2.5 hours
+        #expect(abs(half.needs.hunger - 50) < 0.01)
+
+        let empty = sim()
+        tickMinutes(empty, 300) // 5 hours
+        #expect(empty.needs.hunger < 0.001)
+    }
+
+    @Test func allNeedsFreezeAcrossStandbyOrOfflineGaps() {
+        // An offline/standby gap (> notTickingAbove) leaves Hunger, Affection, Energy,
+        // and Sleep completely untouched instead of charging catch-up decay or recovery.
+        let closed = sim { $0.needs = Needs(hunger: 72, affection: 84, energy: 45) }
+        closed.advance(to: hours(10))
+        #expect(closed.needs == Needs(hunger: 72, affection: 84, energy: 45))
+        #expect(closed.sleep == .awake)
+
+        // Ticking live a minute at a time, Affection falls faster than anything else.
         let watching = sim()
-        for minute in 1...60 { watching.advance(to: epoch.addingTimeInterval(Double(minute) * 60)) }
+        tickMinutes(watching, 60)
         #expect(abs(watching.needs.affection - 66.67) < 0.5)
     }
 
-    // MARK: - Catch-up
+    // MARK: - Standby, Shutdown & Pause
 
-    @Test func aLongAbsenceCostsNoMoreThanAShortOne() {
-        // The 12-hour cap is no longer observable on Hunger: five hours already empties
-        // it, so capping the charge changes nothing. It survives as the guard that
-        // keeps a long absence from being worse than a medium one.
-        let away = sim();  away.advance(to: hours(72))
-        let short = sim(); short.advance(to: hours(6))
-        #expect(away.needs.hunger == short.needs.hunger)
+    @Test func aLongAbsenceLeavesCocoInHerExactState() {
+        let away = sim { $0.needs = Needs(hunger: 60, affection: 55, energy: 40) }
+        away.advance(to: hours(72))
+        #expect(away.needs == Needs(hunger: 60, affection: 55, energy: 40))
+        #expect(away.sleep == .awake)
+    }
+
+    @Test func pauseAndResumeFreezeAllStateEvenForShortStandby() {
+        // Even a 30-second standby (shorter than `notTickingAbove`) must not decay needs,
+        // change sleep, expire focus, or burn through a manual nap or petting window.
+        let s = hatched {
+            $0.needs = Needs(hunger: 70, affection: 65, energy: 50)
+            $0.sleep = .awake
+        }
+        s.startFocus(at: epoch, minutes: 10)
+        _ = s.pet(at: epoch)
+        let afterPet = s.needs
+
+        s.pause(at: epoch)
+        #expect(s.isPaused)
+        // Live calls while paused are ignored completely.
+        s.advance(to: epoch.addingTimeInterval(30))
+        s.spendFlightEnergy(seconds: 30)
+        s.machineWentIdle()
+        #expect(s.needs == afterPet)
+        #expect(s.sleep == .awake)
+        #expect(abs((s.focusRemaining(at: epoch.addingTimeInterval(30)) ?? 0) - 600) < 0.01)
+
+        // Resume after 8 hours of standby: Focus still has the full 10 minutes left,
+        // and needs/sleep remain identical.
+        let wake = hours(8)
+        s.resume(at: wake)
+        #expect(!s.isPaused)
+        #expect(s.needs == afterPet)
+        #expect(s.sleep == .awake)
+        #expect(abs((s.focusRemaining(at: wake) ?? 0) - 600) < 0.01)
+
+        // After resuming, live time advances normally again.
+        s.advance(to: wake.addingTimeInterval(60))
+        #expect(s.needs.hunger < afterPet.hunger)
+        #expect(s.needs.affection < afterPet.affection)
+        #expect(abs((s.focusRemaining(at: wake.addingTimeInterval(60)) ?? 0) - 540) < 0.01)
+    }
+
+    @Test func resumeAfterRelaunchPreservesNeedsSleepAndManualNapDeadline() {
+        let s = hatched {
+            $0.needs = Needs(hunger: 62, affection: 48, energy: 35)
+        }
+        s.putToSleep(at: epoch)
+        let originalRemaining = s.state.forcedSleepUntil!.timeIntervalSince(epoch)
+
+        // Simulate app quit / Mac powered off for 3 days, then relaunched.
+        let relaunch = hours(72)
+        s.resumeAfterRelaunch(at: relaunch)
+        #expect(s.needs == Needs(hunger: 62, affection: 48, energy: 35))
+        #expect(s.sleep == .deep)
+        let preservedRemaining = s.state.forcedSleepUntil!.timeIntervalSince(relaunch)
+        #expect(abs(preservedRemaining - originalRemaining) < 0.01)
     }
 
     @Test func backwardsClockChargesNothing() {
@@ -127,16 +188,13 @@ struct SimulationTests {
         #expect(s.sleep == .deep)
     }
 
-    @Test func aClosedLaptopRestsHerRatherThanTiringHer() {
-        // Left awake, lid shut for the night. This used to be charged as twelve hours
-        // spent awake — minus 75 energy — so she was found flat out every morning and
-        // stayed asleep until nearly lunchtime. Opening your laptop is not a fine.
+    @Test func aClosedLaptopFreezesEveryNeedAndSleepState() {
+        // Left awake with lid shut overnight: needs and sleep state stay frozen so
+        // reopening the laptop picks up exactly where you left off.
         let s = sim { $0.needs = Needs(hunger: 80, affection: 80, energy: 80) }
         s.advance(to: hours(10))
-        #expect(s.needs.energy == 100)
+        #expect(s.needs == Needs(hunger: 80, affection: 80, energy: 80))
         #expect(s.sleep == .awake)
-        // Hunger and Affection are right to decay across it: she really was unfed.
-        #expect(s.needs.hunger < 80)
     }
 
     @Test func aDozeIsWorthLessThanRealSleep() {
@@ -156,16 +214,31 @@ struct SimulationTests {
     }
 
     @Test func aHandAskedNapEndsWhenItSaysItDoes() {
-        // Tired but not empty, so the nap is about three and a half minutes. On expiry
-        // it used to fall through to the energy rules and hold her under until 60 —
-        // hours, from a menu item that promised a doze.
+        // Tired but above exhaustion, so the nap is about three and a half minutes. On
+        // expiry she wakes cleanly even though energy is still below `wakesAbove` (60).
         let s = sim { $0.needs = Needs(hunger: 80, affection: 80, energy: 30) }
         s.putToSleep(at: epoch)
-        s.advance(to: epoch.addingTimeInterval(60))
+        tickMinutes(s, 1)
         #expect(s.sleep == .deep)
-        s.advance(to: epoch.addingTimeInterval(400))
+        for minute in 2...7 {
+            s.advance(to: epoch.addingTimeInterval(Double(minute) * 60))
+        }
         #expect(s.sleep == .awake)
         #expect(s.needs.energy < Simulation.wakesAbove)
+    }
+
+    @Test func manualSleepExpiryWhileStillExhaustedContinuesDeepSleepWithoutBounce() {
+        // At energy = 0, a manual 5-minute nap recovers ~16.7 energy (still < 20).
+        // When `forcedSleepUntil` expires she must stay seamlessly in `.deep` instead of
+        // waking up for 1 tick only to immediately collapse again on the next tick.
+        let s = sim { $0.needs = Needs(hunger: 80, affection: 80, energy: 0) }
+        s.putToSleep(at: epoch)
+        for second in 1...302 {
+            s.advance(to: epoch.addingTimeInterval(Double(second)))
+            #expect(s.sleep == .deep, "must not briefly wake at second \(second) while still exhausted")
+        }
+        #expect(s.state.forcedSleepUntil == nil)
+        #expect(s.needs.energy < Simulation.deepSleepBelow)
     }
 
     @Test func aDeepSleepLastsMinutesNotAnAfternoon() {
@@ -237,7 +310,7 @@ struct SimulationTests {
 
     @Test func deepSleepEndsOnceRested() {
         let s = sim { $0.sleep = .deep; $0.needs.energy = 10 }
-        s.advance(to: hours(5))
+        tickMinutes(s, 20)
         #expect(s.sleep == .awake)
     }
 
@@ -388,12 +461,13 @@ struct SimulationTests {
         #expect(!s.consumeFocusCompletion())
     }
 
-    @Test func focusSilentlyExpiresAfterClosedLidOrWhileAsleep() {
-        // Closed lid past the deadline (> notTickingAbove): expires quietly without celebrating.
+    @Test func focusPausesAcrossClosedLidAndSilentlyExpiresWhileAsleep() {
+        // Closed lid (> notTickingAbove): Focus is frozen and shifted forward rather than lost.
         let away = hatched()
         away.startFocus(at: epoch, minutes: 25)
         away.advance(to: hours(1))
-        #expect(!away.isFocusing)
+        #expect(away.isFocusing)
+        #expect(abs((away.focusRemaining(at: hours(1)) ?? 0) - 1500) < 0.01)
         #expect(!away.consumeFocusCompletion())
 
         // Expiring naturally while Coco is asleep does not wake her or queue a stale celebration.

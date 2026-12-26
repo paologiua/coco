@@ -13,13 +13,11 @@ struct Needs: Codable, Equatable {
     enum Decay {
         /// Five hours: she picks at food all day the way a bird does, rather than
         /// sitting down to three meals. Two of the menu's ten bar segments an hour.
-        /// It runs through the night as well, so any absence past five hours — every
-        /// morning included — finds her empty.
+        /// Advances only while the app is live (frozen during standby, screen lock,
+        /// quit, or while hidden).
         static let hungerHours = 5.0
         /// Three hours, and by far the fastest thing in the model: she wants company
-        /// several times a day, not daily. It only runs while the app is actually on
-        /// screen — see `Simulation.advance`. Anything faster than five hours would be
-        /// beyond the reach of the petting cap and so unwinnable by anyone.
+        /// several times a day, not daily. Only runs while Coco is actively on screen.
         static let affectionHours = 3.0
         /// Energy is spent by being AWAKE, not by the clock — a waking day of sitting
         /// on the desk edge empties her.
