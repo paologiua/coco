@@ -254,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.store.save(self.sim.state)
             if !self.sim.state.hidden { self.panel.showEverywhere() }
         }
-        hatching.offer(on: screen)
+        hatching.offer(on: screen, scale: Double(renderScale))
     }
 
     private func loadSprites() -> BehaviourDriver.SpriteSet? {

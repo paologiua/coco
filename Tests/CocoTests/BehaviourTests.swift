@@ -523,6 +523,13 @@ struct BehaviourTests {
 
         let rect = Hatching.drawnRect(of: image, inPanelAt: CGPoint(x: 700, y: 60))
         #expect(rect == CGRect(x: 712, y: 64, width: 92, height: 83))
+
+        let scaled = Hatching.drawnRect(of: image, inPanelAt: CGPoint(x: 700, y: 60),
+                                        scale: Canvas.pointsPerPixel)
+        #expect(scaled == CGRect(x: 700 + 12 * Canvas.pointsPerPixel,
+                                 y: 60 + 4 * Canvas.pointsPerPixel,
+                                 width: 92 * Canvas.pointsPerPixel,
+                                 height: 83 * Canvas.pointsPerPixel))
     }
 
     /// No art, no measurement — but she still has to arrive somewhere sane rather than

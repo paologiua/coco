@@ -19,11 +19,14 @@ final class Hatching {
     private var timer: Timer?
     private var frames: [NSImage] = []
     private var elapsed = 0.0
+    /// Points per canvas pixel, matching Coco's `renderScale` so every art pixel
+    /// stays on the exact same 2.5pt (5 Retina device pixel) grid through handover.
+    private var stageScale = Canvas.pointsPerPixel
 
     /// Called once she is out, with the box her drawn pixels occupy on screen.
     ///
-    /// A box, not a corner. The hatch sheet is 147x133 and her canvas is 208x168, and
-    /// she sits in a different place inside each — so the only thing the two frames
+    /// A box, not a corner. The hatch sheet and her sprite canvas are different sizes
+    /// and she sits in a different place inside each — so the only thing the two frames
     /// share is where the BIRD is, and that is what has to be handed over.
     var onHatched: ((CGRect) -> Void)?
 
@@ -31,8 +34,9 @@ final class Hatching {
     /// by clicking away: everything else in the app can be ignored, but this is the only
     /// route into owning a Coco at all, and a notice you can lose by clicking the wrong
     /// thing would mean a first launch that silently produced nothing.
-    func offer(on screen: NSRect) {
+    func offer(on screen: NSRect, scale: Double = Canvas.pointsPerPixel) {
         guard notice == nil, stage == nil else { return }
+        stageScale = scale
         guard let image = Self.load("notice") else {
             // No card, no ceremony — but she must still arrive.
             finish(on: screen)
@@ -61,7 +65,8 @@ final class Hatching {
         }
 
         // Bottom centre, where she will be standing when it is over.
-        let size = first.size
+        let size = CGSize(width: (first.size.width * stageScale).rounded(),
+                          height: (first.size.height * stageScale).rounded())
         let panel = Self.panel(size: size)
         panel.setFrameOrigin(NSPoint(x: (screen.midX - size.width / 2).rounded(),
                                      y: (screen.minY + Self.floorMargin).rounded()))
@@ -96,7 +101,7 @@ final class Hatching {
         // Where the last frame left her, in screen coordinates. With no art there is
         // no bird to measure, so she arrives at the floor of the screen instead.
         let bird = (stage?.frame.origin).flatMap { origin in
-            frames.last.map { Self.drawnRect(of: $0, inPanelAt: origin) }
+            frames.last.map { Self.drawnRect(of: $0, inPanelAt: origin, scale: stageScale) }
         } ?? CGRect(x: screen.midX, y: screen.minY + Self.floorMargin,
                     width: 0, height: 0)
 
@@ -111,13 +116,12 @@ final class Hatching {
     }
 
     /// The box the drawn pixels of `image` occupy on screen, given the panel origin it
-    /// is drawn in. The stage draws its frames at one point per pixel, so no scaling
-    /// comes into it.
+    /// is drawn in and the points-per-canvas-pixel `scale` the stage renders at.
     ///
     /// Read from the art rather than measured once and written down as a constant: the
     /// sheet can be redrawn, and a number in the source would go quietly wrong the
     /// first time it is.
-    static func drawnRect(of image: NSImage, inPanelAt origin: CGPoint) -> CGRect {
+    static func drawnRect(of image: NSImage, inPanelAt origin: CGPoint, scale: Double = 1.0) -> CGRect {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return CGRect(origin: origin, size: .zero)
         }
@@ -150,9 +154,7 @@ final class Hatching {
         guard maxX >= 0 else { return CGRect(origin: origin, size: .zero) }
 
         // The scan counted pixels, top-down; the panel is measured in points, bottom-up.
-        // The scale is 1 for the sheet as it is drawn today and would silently stop
-        // being so the day a frame is redrawn at 2x.
-        let sx = image.size.width / Double(w), sy = image.size.height / Double(h)
+        let sx = image.size.width * scale / Double(w), sy = image.size.height * scale / Double(h)
         return CGRect(x: origin.x + Double(minX) * sx,
                       y: origin.y + Double(h - 1 - maxY) * sy,
                       width: Double(maxX - minX + 1) * sx,
