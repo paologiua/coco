@@ -1187,16 +1187,18 @@ final class BehaviourDriver {
     private func makeCornerNibbleClip() -> Clip {
         let frames: [Sprite]
         if sprites.perchNibble.count >= 4 {
-            // Hunch over the corner, furiously gnaw 5–8 rapid cycles, then snap back up.
+            // Lean down (0 -> 1), rapidly peck/gnaw the corner (2 <-> 3 for 5–8 cycles),
+            // then lift cleanly back up (1 -> 0).
             let cycles = Int.random(in: 5...8)
-            let chew = [sprites.perchNibble[1], sprites.perchNibble[2],
-                        sprites.perchNibble[3], sprites.perchNibble[2]]
+            let chew = [sprites.perchNibble[2], sprites.perchNibble[3]]
             let repeated = Array(repeating: chew, count: cycles).flatMap { $0 }
-            frames = [sprites.perchNibble[0]] + repeated + [sprites.perchNibble[0]]
+            frames = [sprites.perchNibble[0], sprites.perchNibble[1]]
+                + repeated
+                + [sprites.perchNibble[1], sprites.perchNibble[0]]
         } else {
             frames = sprites.perchNibble
         }
-        return Clip(frames: frames, fps: 11.5, loops: false)
+        return Clip(frames: frames, fps: 10.0, loops: false)
     }
 
     /// Advances Coco one tick horizontally along the window's top rim toward `targetX`,
