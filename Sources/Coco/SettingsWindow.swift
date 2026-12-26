@@ -86,8 +86,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         focusRow.spacing = 8
 
         spaceSwitchPopup.addItems(withTitles: [
-            "Fly in on switch",
             "Stay fixed on screen",
+            "Fly in on switch",
         ])
         spaceSwitchPopup.target = self
         spaceSwitchPopup.action = #selector(changed)

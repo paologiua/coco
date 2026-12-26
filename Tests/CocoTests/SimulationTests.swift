@@ -603,25 +603,25 @@ struct SimulationTests {
         #expect(full.needs.affection == 100)
     }
 
-    @Test func spaceSwitchBehaviorDefaultsToFlyInAndPersistsAcrossStoreRoundTrip() throws {
+    @Test func spaceSwitchBehaviorDefaultsToStayFixedAndPersistsAcrossStoreRoundTrip() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("coco-space-mode-\(UUID().uuidString)")
         let store = Store(directory: dir)
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let s = hatched()
-        #expect(s.spaceSwitchBehavior == .flyIn)
+        #expect(s.spaceSwitchBehavior == .stayFixed)
         #expect(s.state.spaceSwitchBehavior == nil)
 
-        s.setSpaceSwitchBehavior(.stayFixed)
-        #expect(s.spaceSwitchBehavior == .stayFixed)
+        s.setSpaceSwitchBehavior(.flyIn)
+        #expect(s.spaceSwitchBehavior == .flyIn)
         store.save(s.state)
 
         let reloaded = Simulation(state: store.load())
-        #expect(reloaded.spaceSwitchBehavior == .stayFixed)
+        #expect(reloaded.spaceSwitchBehavior == .flyIn)
 
-        reloaded.setSpaceSwitchBehavior(.flyIn)
+        reloaded.setSpaceSwitchBehavior(.stayFixed)
         store.save(reloaded.state)
-        #expect(store.load().effectiveSpaceSwitchBehavior == .flyIn)
+        #expect(store.load().effectiveSpaceSwitchBehavior == .stayFixed)
     }
 }

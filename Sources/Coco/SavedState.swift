@@ -12,11 +12,11 @@ enum UpdateMode: String, Codable, CaseIterable, Sendable {
 
 /// How Coco behaves when switching between macOS Desktop Spaces.
 enum SpaceSwitchBehavior: String, Codable, CaseIterable, Sendable {
+    /// Coco stays fixed on screen in an overlay Space while desktops slide underneath.
+    case stayFixed
     /// Coco rides off with the departing desktop and flies in from the matching edge
     /// onto the new desktop (or fades in quietly when asleep / focusing).
     case flyIn
-    /// Coco stays fixed on screen in an overlay Space while desktops slide underneath.
-    case stayFixed
 }
 
 /// Everything Coco remembers between launches, as it appears on disk.
@@ -89,11 +89,11 @@ struct SavedState: Codable {
     var dismissedAutoHatEvent: String?
 
     /// How Coco behaves when switching between macOS Spaces. Optional for backwards
-    /// compatibility with older state files, defaulting to `.flyIn`.
+    /// compatibility with older state files, defaulting to `.stayFixed`.
     var spaceSwitchBehavior: SpaceSwitchBehavior?
 
     var effectiveSpaceSwitchBehavior: SpaceSwitchBehavior {
-        spaceSwitchBehavior ?? .flyIn
+        spaceSwitchBehavior ?? .stayFixed
     }
 
     static let defaultFocusDurationMinutes = 25
