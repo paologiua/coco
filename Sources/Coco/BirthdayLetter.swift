@@ -64,6 +64,7 @@ final class BirthdayLetter {
         view.onClick = { [weak self] in self?.open(on: screen) }
         panel.contentView = view
         panel.orderFrontRegardless()
+        SkyLightOverlaySpace.shared.attachIfActive(panel)
         invitation = panel
 
         // Faded rather than switched off. A card that simply stops existing reads as a
@@ -90,6 +91,7 @@ final class BirthdayLetter {
     func dismissInvitation() {
         invitationTimer?.invalidate()
         invitationTimer = nil
+        SkyLightOverlaySpace.shared.detach(invitation)
         invitation?.orderOut(nil)
         invitation = nil
         if letter == nil { hideBackdrop() }
@@ -138,6 +140,7 @@ final class BirthdayLetter {
         view.onClose = { [weak self] in self?.close() }
         panel.contentView = view
         panel.orderFrontRegardless()
+        SkyLightOverlaySpace.shared.attachIfActive(panel)
         letter = panel
 
         elapsed = 0
@@ -168,6 +171,7 @@ final class BirthdayLetter {
 
     func close() {
         stopAnimation()
+        SkyLightOverlaySpace.shared.detach(letter)
         letter?.orderOut(nil)
         letter = nil
         hideBackdrop()
@@ -185,10 +189,12 @@ final class BirthdayLetter {
         view.onClick = onClick
         panel.contentView = view
         panel.orderFrontRegardless()
+        SkyLightOverlaySpace.shared.attachIfActive(panel)
         backdrop = panel
     }
 
     private func hideBackdrop() {
+        SkyLightOverlaySpace.shared.detach(backdrop)
         backdrop?.orderOut(nil)
         backdrop = nil
     }

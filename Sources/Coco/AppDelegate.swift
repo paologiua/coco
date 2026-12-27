@@ -698,6 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         interaction.show(kind, seconds: 20,
                          scale: kind == .hoop ? Self.hoopScale : Self.propScale)
+        panel.ignoresMouseEvents = true
         if kind == .seedCatch {
             interaction.passes = 0
             retime(to: Self.activeGameHz)
@@ -1249,9 +1250,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// hitTest cannot pass a click to another application — only ignoresMouseEvents can.
-    /// So the window is transparent to the mouse except on Coco's drawn pixels.
+    /// So the window is transparent to the mouse except on Coco's drawn pixels (and always
+    /// click-through while an interaction prop like food, hoop, or berry is active so she
+    /// never steals clicks meant for feeding or tossing).
     private func updateClickThrough() {
         guard !isDragging else { return }
+        if interactionKind != nil {
+            panel.ignoresMouseEvents = true
+            return
+        }
         let mouse = NSEvent.mouseLocation
         let frame = panel.frame
         guard frame.contains(mouse) else {

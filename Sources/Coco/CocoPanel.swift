@@ -35,8 +35,8 @@ final class CocoPanel: NSPanel {
     /// attachment and we temporarily fell back to `.canJoinAllSpaces`.
     private(set) var usingAllSpacesFallback = false
 
-    /// Private overlay Space used when the human selects "Stay fixed on screen".
-    private let overlaySpace = SkyLightOverlaySpace()
+    /// Shared private overlay Space used when the human selects "Stay fixed on screen".
+    private var overlaySpace: SkyLightOverlaySpace { .shared }
 
     /// True while Coco is actively pinned in the SkyLight overlay Space.
     var isPinnedInOverlaySpace: Bool { overlaySpace.isActive }

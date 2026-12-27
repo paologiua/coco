@@ -79,8 +79,12 @@ final class InteractionWindow {
         deadline = Date().addingTimeInterval(seconds)
         update()
         guard let panel else { return }
-        backPanel?.orderFrontRegardless()
+        if let backPanel {
+            backPanel.orderFrontRegardless()
+            SkyLightOverlaySpace.shared.attachIfActive(backPanel)
+        }
         panel.orderFrontRegardless()
+        SkyLightOverlaySpace.shared.attachIfActive(panel)
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
@@ -127,6 +131,7 @@ final class InteractionWindow {
         if following, let panel {
             positionPanels(centredOn: NSEvent.mouseLocation)
             panel.orderFrontRegardless()
+            SkyLightOverlaySpace.shared.attachIfActive(panel)
         }
     }
 
@@ -134,11 +139,15 @@ final class InteractionWindow {
     func setProjectilePosition(_ centre: CGPoint) {
         guard let panel else { return }
         positionPanels(centredOn: centre)
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+            SkyLightOverlaySpace.shared.attachIfActive(panel)
+        }
     }
 
     /// Temporarily hide the prop panel without ending the interaction session.
     func hideProjectile() {
+        SkyLightOverlaySpace.shared.detach(panel)
         panel?.orderOut(nil)
     }
 
@@ -186,6 +195,8 @@ final class InteractionWindow {
         let wasActive = panel != nil || backPanel != nil
         timer?.invalidate()
         timer = nil
+        SkyLightOverlaySpace.shared.detach(panel)
+        SkyLightOverlaySpace.shared.detach(backPanel)
         panel?.orderOut(nil)
         backPanel?.orderOut(nil)
         panel = nil

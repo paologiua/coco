@@ -1,15 +1,22 @@
 import AppKit
 import CoreGraphics
 
-/// Manages a private SkyLight overlay Space above normal/full-screen Spaces (and below
-/// the macOS Lock Screen) so `CocoPanel` can stay visually fixed on the glass while
-/// desktops slide underneath during Space switches.
+/// Manages a shared private SkyLight overlay Space above normal/full-screen Spaces (and
+/// below the macOS Lock Screen) so `CocoPanel` — along with any transient interaction
+/// props (`InteractionWindow`, `BirthdayLetter`) that layer relative to her — stays
+/// visually fixed on the glass while desktops slide underneath.
+///
+/// Keeping Coco and her auxiliary panels in the same overlay Space preserves relative
+/// `NSWindow.Level` Z-ordering (food/berry clicks above Coco, hoop front/back depth,
+/// birthday letter above Coco).
 ///
 /// All symbols are resolved dynamically at runtime; if any symbol is unavailable on a
 /// future macOS release, `attach(_:)` returns `false` and the caller falls back cleanly
 /// to standard AppKit collection behaviour.
 @MainActor
 final class SkyLightOverlaySpace {
+    static let shared = SkyLightOverlaySpace()
+
     /// Absolute Space level above user desktops (0) and full-screen transitions, while
     /// remaining strictly below SecurityAgent (200) and the Lock Screen (300).
     private static let overlayAbsoluteLevel: Int32 = 100
@@ -62,11 +69,13 @@ final class SkyLightOverlaySpace {
 
     private var connectionID: Int32 = 0
     private var spaceID: UInt64?
+    private var attachedWindowNumbers: Set<Int> = []
 
     var isActive: Bool { spaceID != nil }
 
     /// Attach `window` to the persistent overlay Space (creating it lazily if needed).
     /// Returns `true` when attached to the SkyLight overlay, or `false` if unavailable.
+    @discardableResult
     func attach(_ window: NSWindow) -> Bool {
         guard let syms = Self.symbols, window.windowNumber > 0 else { return false }
         let cid = syms.mainConn()
@@ -83,23 +92,37 @@ final class SkyLightOverlaySpace {
             sid = created
         }
 
-        let windows = [NSNumber(value: window.windowNumber)] as CFArray
+        let num = window.windowNumber
+        let windows = [NSNumber(value: num)] as CFArray
         syms.moveWindows(cid, sid, windows, Self.allSpacesMask)
+        attachedWindowNumbers.insert(num)
         return true
     }
 
-    /// Detach `window` from the overlay Space and tear down the Space cleanly so no
-    /// orphaned Space remains in WindowServer when switching modes, hiding, or quitting.
+    /// Attach an auxiliary window (food, hoop, berry, birthday letter) ONLY while the
+    /// overlay Space is active so its `NSWindow.Level` layers properly against `CocoPanel`.
+    func attachIfActive(_ window: NSWindow) {
+        guard isActive else { return }
+        window.collectionBehavior = CocoPanel.pinnedOverlay
+        _ = attach(window)
+    }
+
+    /// Detach a single window from the overlay Space. Tears down the Space automatically
+    /// once no windows remain attached so no orphaned Space leaks in WindowServer.
     func detach(_ window: NSWindow?) {
         guard let syms = Self.symbols, let sid = spaceID else { return }
         let cid = connectionID != 0 ? connectionID : syms.mainConn()
         let spaces = [NSNumber(value: sid)] as CFArray
         if let window, window.windowNumber > 0 {
-            let windows = [NSNumber(value: window.windowNumber)] as CFArray
+            let num = window.windowNumber
+            let windows = [NSNumber(value: num)] as CFArray
             syms.removeWindows(cid, windows, spaces)
+            attachedWindowNumbers.remove(num)
         }
-        syms.hideSpaces(cid, spaces)
-        _ = syms.destroySpace(cid, sid)
-        spaceID = nil
+        if attachedWindowNumbers.isEmpty {
+            syms.hideSpaces(cid, spaces)
+            _ = syms.destroySpace(cid, sid)
+            spaceID = nil
+        }
     }
 }
