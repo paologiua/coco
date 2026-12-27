@@ -122,6 +122,47 @@ struct SimulationTests {
         #expect(s.needs == .full)
     }
 
+    @Test func aTripIntoTheFutureAndBackLeavesNoDeadlineStranded() {
+        let s = hatched { $0.needs.energy = 50 }
+        while s.pet(at: epoch) == .done {}
+        s.putToSleep(at: epoch)
+        s.advance(to: hours(24 * 100))
+        s.advance(to: epoch.addingTimeInterval(1))
+        #expect(s.sleep == .deep)
+
+        // The nap still ends, and the petting window still reopens, in minutes.
+        for i in 1...20 { s.advance(to: epoch.addingTimeInterval(1 + Double(i) * 60)) }
+        #expect(s.sleep == .awake)
+        #expect(s.pet(at: epoch.addingTimeInterval(1201)) == .done)
+    }
+
+    @Test func aClockSetBackWhilePausedOrQuitMovesTheNapWithIt() {
+        let paused = hatched { $0.needs.energy = 50 }
+        paused.putToSleep(at: epoch)
+        let length = paused.state.forcedSleepUntil!.timeIntervalSince(epoch)
+        paused.pause(at: epoch)
+        paused.resume(at: hours(-48))
+        #expect(abs(paused.state.forcedSleepUntil!.timeIntervalSince(hours(-48)) - length) < 0.01)
+
+        let quit = hatched { $0.needs.energy = 50 }
+        quit.putToSleep(at: epoch)
+        quit.resumeAfterRelaunch(at: hours(-48))
+        #expect(abs(quit.state.forcedSleepUntil!.timeIntervalSince(hours(-48)) - length) < 0.01)
+    }
+
+    @Test func deadlinesAlreadyStrandedInAStateFileAreReleased() {
+        let s = hatched {
+            $0.sleep = .deep
+            $0.needs.energy = 80
+            $0.forcedSleepUntil = hours(2000)
+            $0.pettingWindowStart = hours(2000)
+            $0.pettingGivenInWindow = Simulation.petCapPerHour
+        }
+        s.advance(to: epoch.addingTimeInterval(1))
+        #expect(s.sleep == .awake)
+        #expect(s.pet(at: epoch.addingTimeInterval(1)) == .done)
+    }
+
     // MARK: - Mood
 
     @Test func moodIgnoresEnergySoSheIsNotSadEveryEvening() {
@@ -308,6 +349,15 @@ struct SimulationTests {
         #expect(s.sleep == .awake)
     }
 
+    @Test func draggedAwakeWhileExhaustedSheStaysUpForAWhile() {
+        let s = sim { $0.sleep = .deep; $0.needs.energy = 5 }
+        s.wakeByDragging()
+        tickMinutes(s, 4)
+        #expect(s.sleep == .awake)
+        tickMinutes(s, 2, from: epoch.addingTimeInterval(240))
+        #expect(s.sleep == .deep)
+    }
+
     @Test func deepSleepEndsOnceRested() {
         let s = sim { $0.sleep = .deep; $0.needs.energy = 10 }
         tickMinutes(s, 20)
@@ -315,6 +365,25 @@ struct SimulationTests {
     }
 
     // MARK: - Birthday
+
+    private func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
+    }
+
+    @Test func aLeapDayBirthdayIsCelebratedEveryYear() {
+        let s = sim { $0.birthdayMonth = 2; $0.birthdayDay = 29 }
+        #expect(s.isBirthday(on: day(2027, 2, 28)))
+        #expect(!s.isBirthday(on: day(2027, 3, 1)))
+        #expect(s.isBirthday(on: day(2028, 2, 29)))
+        #expect(!s.isBirthday(on: day(2028, 2, 28)))
+        #expect(s.activeHat(on: day(2027, 2, 28)) == .party)
+    }
+
+    @Test func partyStateOverridesASadMood() {
+        let starving = Needs(hunger: 5, affection: 5, energy: 80)
+        #expect(sim { $0.needs = starving; $0.lastUpdate = day(2026, 9, 14) }.mood == .happy)
+        #expect(sim { $0.needs = starving; $0.lastUpdate = day(2026, 9, 15) }.mood == .sad)
+    }
 
     @Test func theBirthdayLastsTheWholeDay() {
         var comps = DateComponents()
@@ -413,6 +482,37 @@ struct SimulationTests {
     }
 
     // MARK: - Persistence
+
+    @Test func startingOverKeepsOnlyTheLoginItem() {
+        var used = SavedState.fresh(now: epoch)
+        used.firstLaunchDone = true
+        used.needs.hunger = 3
+        used.launchAtLogin = true
+        used.resetOnNextLaunch = true
+        let state = used.startedOver(now: epoch)
+        #expect(state.launchAtLogin)
+        #expect(!state.firstLaunchDone)
+        #expect(state.needs == .full)
+        #expect(state.resetOnNextLaunch == nil)
+    }
+
+    @Test func everyUnreadableStateFileIsKept() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("coco-corrupt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = Store(directory: dir)
+        for text in ["first", "second", "third"] {
+            try Data(text.utf8).write(to: store.url)
+            store.save(store.load(now: epoch))
+        }
+        func read(_ name: String) throws -> String {
+            try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+        }
+        #expect(try read("state.json.corrupt") == "first")
+        #expect(try read("state.json.corrupt-2") == "second")
+        #expect(try read("state.json.corrupt-3") == "third")
+    }
 
     @Test func stateSurvivesARoundTrip() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())

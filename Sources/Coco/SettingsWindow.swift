@@ -22,6 +22,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let resetCheck = NSButton(checkboxWithTitle: "Start over next time Coco opens",
                                       target: nil, action: nil)
 
+    var isVisible: Bool { window?.isVisible ?? false }
+
     /// Called with the new state so the app can persist it and react.
     var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
                     _ scale: Int, _ resetOnNextLaunch: Bool,

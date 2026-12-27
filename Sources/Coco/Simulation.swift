@@ -25,11 +25,16 @@ final class Simulation {
     /// unhatched). `advance(to:)` becomes a no-op until `resume(at:)` shifts active
     /// deadlines forward by the paused span.
     private var pausedAt: Date?
+    /// Until this moment a bird dragged awake while exhausted is allowed to stay up,
+    /// drowsy, instead of collapsing again on the next tick. Not persisted.
+    private var exhaustionHeldUntil: Date?
     var isPaused: Bool { pausedAt != nil }
 
     /// Energy thresholds for the two sleeps.
     static let deepSleepBelow = 20.0
     static let wakesAbove = 60.0
+    /// How long being dragged awake holds off the collapse from exhaustion, in seconds.
+    static let dragWakeGrace = 300.0
 
     /// Any single `advance` gap longer than this is treated as offline/standby time
     /// rather than live ticking, and freezes Coco's state instead of charging decay or
@@ -72,7 +77,11 @@ final class Simulation {
     static let seedCatchEnergyCost = 4.0
 
     var needs: Needs { state.needs }
-    var mood: Mood { Mood.derived(from: state.needs) }
+    /// Party State overrides Mood entirely. Dated by `lastUpdate` rather than the wall
+    /// clock, so the model still only knows the time it has been handed.
+    var mood: Mood {
+        isBirthday(on: state.lastUpdate) ? .happy : Mood.derived(from: state.needs)
+    }
     var sleep: SleepState { state.sleep }
     var isHungry: Bool { state.needs.hunger < Self.hungryBelow }
     var cravesAffection: Bool { state.needs.affection < Self.cravesAffectionBelow }
@@ -112,25 +121,28 @@ final class Simulation {
     func resume(at now: Date) {
         guard let started = pausedAt else { return }
         pausedAt = nil
-        let pausedDuration = max(0, now.timeIntervalSince(started))
-        shiftActiveClocks(by: pausedDuration, anchorTo: now)
+        shiftActiveClocks(by: now.timeIntervalSince(started), anchorTo: now)
     }
 
     /// Re-anchor persisted timestamps on launch after the app was quit or the Mac was
     /// powered off, preserving Coco's exact Needs, Sleep state, and active timers.
     func resumeAfterRelaunch(at now: Date) {
-        let offline = max(0, now.timeIntervalSince(state.lastUpdate))
-        shiftActiveClocks(by: offline, anchorTo: now)
+        shiftActiveClocks(by: now.timeIntervalSince(state.lastUpdate), anchorTo: now)
     }
 
+    /// `delta` is negative when the clock was set back. The deadlines have to follow it
+    /// down as well as up, or a trip into the future and back strands them there.
     private func shiftActiveClocks(by delta: TimeInterval, anchorTo now: Date) {
-        if delta > 0 {
+        if delta != 0 {
             if let until = state.forcedSleepUntil {
                 state.forcedSleepUntil = until.addingTimeInterval(delta)
             }
             state.pettingWindowStart = state.pettingWindowStart.addingTimeInterval(delta)
             if let until = focusUntil {
                 focusUntil = until.addingTimeInterval(delta)
+            }
+            if let until = exhaustionHeldUntil {
+                exhaustionHeldUntil = until.addingTimeInterval(delta)
             }
         }
         state.lastUpdate = now
@@ -140,7 +152,7 @@ final class Simulation {
     ///
     /// While paused, on a backwards clock jump, or across an offline/standby gap larger
     /// than `notTickingAbove`, Coco's state is strictly frozen and active deadlines are
-    /// shifted forward instead of charging decay or recovery.
+    /// shifted by the jump instead of charging decay or recovery.
     func advance(to now: Date) {
         guard pausedAt == nil else { return }
 
@@ -148,7 +160,7 @@ final class Simulation {
         // A backwards clock — a timezone change, a manual adjustment — must never
         // credit Coco with negative time or stall future ticks.
         if rawSeconds <= 0 {
-            state.lastUpdate = now
+            shiftActiveClocks(by: rawSeconds, anchorTo: now)
             return
         }
 
@@ -215,7 +227,9 @@ final class Simulation {
         // which case she continues smoothly in deep sleep instead of waking for one
         // tick only to immediately collapse again.
         if let until = state.forcedSleepUntil {
-            if now < until {
+            // The second check frees a state file whose deadline was already stranded in
+            // the future by a clock change: no nap asked for is ever longer than this.
+            if now < until, until.timeIntervalSince(now) <= Self.longestNap + 5 {
                 state.sleep = .deep
                 return
             }
@@ -223,8 +237,9 @@ final class Simulation {
             state.sleep = state.needs.energy < Self.deepSleepBelow ? .deep : .awake
             return
         }
+        if let held = exhaustionHeldUntil, now >= held { exhaustionHeldUntil = nil }
         switch state.sleep {
-        case .awake where state.needs.energy < Self.deepSleepBelow:
+        case .awake where state.needs.energy < Self.deepSleepBelow && exhaustionHeldUntil == nil:
             state.sleep = .deep
         case .deep where state.needs.energy >= Self.wakesAbove:
             state.sleep = .awake
@@ -285,6 +300,7 @@ final class Simulation {
     /// fixed short one would make it pointless when she is tired.
     func putToSleep(at now: Date) {
         cancelFocus()
+        exhaustionHeldUntil = nil
         state.sleep = .deep
         let missing = (100 - state.needs.energy) / 100
         state.forcedSleepUntil = now.addingTimeInterval(10 + missing * 290)
@@ -295,14 +311,20 @@ final class Simulation {
 
     /// Dragging her is the one thing that interrupts a deep sleep — and leaves her
     /// drowsy rather than fully awake, which is the caller's business to show.
+    ///
+    /// The exhaustion rule is held off for a while: without that, a bird whose Energy is
+    /// under the threshold was asleep again within a second, still in the hand.
     func wakeByDragging() {
+        exhaustionHeldUntil = state.lastUpdate.addingTimeInterval(Self.dragWakeGrace)
         state.sleep = .awake
         state.forcedSleepUntil = nil
     }
 
     func pet(at now: Date) -> ActionOutcome {
         if state.sleep != .awake { return .refused(.asleep) }
-        if now.timeIntervalSince(state.pettingWindowStart) >= currentPettingWindow {
+        let sinceWindowOpened = now.timeIntervalSince(state.pettingWindowStart)
+        // A window that opens in the future is a leftover of a clock change, not a wait.
+        if sinceWindowOpened < 0 || sinceWindowOpened >= currentPettingWindow {
             state.pettingWindowStart = now
             state.pettingWindowSeconds = Self.freshPettingWindow()
             state.pettingGivenInWindow = 0
@@ -322,9 +344,7 @@ final class Simulation {
     /// True on the configured day. Party State overrides Mood entirely: a birthday
     /// where the celebrant is sad because you forgot to feed them is a bug, not realism.
     func isBirthday(on date: Date, calendar: Calendar = .current) -> Bool {
-        guard let birthday = state.birthday else { return false }
-        let today = calendar.dateComponents([.month, .day], from: date)
-        return today.month == birthday.month && today.day == birthday.day
+        HatSchedule.isBirthday(state.birthday, on: date, calendar: calendar)
     }
 
     /// Automatic seasonal/birthday occasion active on `date`, if any.

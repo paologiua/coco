@@ -1352,10 +1352,22 @@ function bindEvents() {
     if (!file) return;
     try {
       const parsed = JSON.parse(await file.text());
-      if (parsed?.frames && typeof parsed.frames === "object") {
+      // Reviews first: they carry a `frames` object too, holding notes, not anchors.
+      if (parsed?.animations && typeof parsed.animations === "object") {
+        state.review = {
+          animations: parsed.animations,
+          frames: parsed.frames || {},
+        };
+        markDirty();
+        persistLocal();
+        syncReviewInspector();
+        syncFrameNotes();
+        updateSidebarProgress();
+        showToast("Importate note di revisione!");
+      } else if (parsed?.frames && typeof parsed.frames === "object") {
         let count = 0;
         for (const [k, v] of Object.entries(parsed.frames)) {
-          if (ALL_UNIQUE_FRAMES.includes(k)) {
+          if (ALL_UNIQUE_FRAMES.includes(k) && v && typeof v === "object") {
             state.hatAnchors[k] = normalizeHatTransform(v);
             count++;
           }
@@ -1367,17 +1379,6 @@ function bindEvents() {
         refreshFilmstripDots();
         renderAll();
         showToast(`Importati ${count} ancoraggi cappello!`);
-      } else if (parsed?.animations) {
-        state.review = {
-          animations: parsed.animations || {},
-          frames: parsed.frames || {},
-        };
-        markDirty();
-        persistLocal();
-        syncReviewInspector();
-        syncFrameNotes();
-        updateSidebarProgress();
-        showToast("Importate note di revisione!");
       } else {
         showToast("Formato JSON non riconosciuto.");
       }

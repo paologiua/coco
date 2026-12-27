@@ -147,6 +147,7 @@ enum UpdateError: LocalizedError, Sendable {
     case bundleNotFound
     case invalidBundleIdentifier(String)
     case invalidSignature
+    case versionMismatch(found: String, expected: AppVersion)
     case notRunningFromAppBundle
     case destinationNotWritable(URL)
 
@@ -172,6 +173,8 @@ enum UpdateError: LocalizedError, Sendable {
             return "Unexpected bundle identifier (\(found))."
         case .invalidSignature:
             return "The downloaded Coco.app failed signature verification."
+        case .versionMismatch(let found, let expected):
+            return "The downloaded Coco.app is version \(found), not \(expected)."
         case .notRunningFromAppBundle:
             return "Updates can only be installed when Coco is running as an .app bundle."
         case .destinationNotWritable(let url):
@@ -202,9 +205,17 @@ final class AppUpdater {
 
     private var initialTimer: Timer?
     private var periodicTimer: Timer?
+    /// The background check or download in flight, cancelled when the schedule stops.
+    /// Updates the human asked for are not tracked here: changing the mode is no reason
+    /// to abandon those.
     private var activeTask: Task<Void, Never>?
+    /// A version whose install failed just before this launch, handed over by the swap
+    /// script. Background checks leave it alone, or Coco would quit and retry forever.
+    let failedVersion: AppVersion?
+    nonisolated static let failedUpdateFlag = "--update-failed"
 
-    init(bundle: Bundle = .main) {
+    init(bundle: Bundle = .main, arguments: [String] = CommandLine.arguments) {
+        self.failedVersion = Self.failedVersion(in: arguments)
         let raw = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         self.currentVersion = AppVersion(raw) ?? .fallback
     }
@@ -227,6 +238,22 @@ final class AppUpdater {
         }
         RunLoop.main.add(periodic, forMode: .common)
         periodicTimer = periodic
+    }
+
+    func trackBackgroundTask(_ task: Task<Void, Never>) { activeTask = task }
+
+    nonisolated static func failedVersion(in arguments: [String]) -> AppVersion? {
+        guard let flag = arguments.firstIndex(of: failedUpdateFlag),
+              arguments.indices.contains(flag + 1) else { return nil }
+        return AppVersion(arguments[flag + 1])
+    }
+
+    /// A zip holding a different version than its tag would be installed, still look
+    /// outdated, and be installed again on every launch.
+    nonisolated static func verifyVersion(_ found: String?, matches expected: AppVersion) throws {
+        guard let found, AppVersion(found) == expected else {
+            throw UpdateError.versionMismatch(found: found ?? "unknown", expected: expected)
+        }
     }
 
     func stopSchedule() {
@@ -295,6 +322,7 @@ final class AppUpdater {
 
         let expectedDigest = release.sha256Digest
         let expectedBundleID = Self.expectedBundleID
+        let expectedVersion = release.version
 
         do {
             let appURL = try await Task.detached(priority: .userInitiated) {
@@ -322,6 +350,8 @@ final class AppUpdater {
                 guard bundleID == expectedBundleID else {
                     throw UpdateError.invalidBundleIdentifier(bundleID)
                 }
+                try Self.verifyVersion(info["CFBundleShortVersionString"] as? String,
+                                       matches: expectedVersion)
 
                 // Confirm the downloaded bundle passes strict signature validation.
                 guard Self.runProcess("/usr/bin/codesign", ["--verify", "--strict", extractedApp.path]) == 0 else {
@@ -340,8 +370,45 @@ final class AppUpdater {
 
     // MARK: - Atomic Install & Relaunch
 
+    /// Waits for Coco to quit, swaps the bundle and reopens her. Whatever goes wrong, the
+    /// surviving bundle is reopened: she has already quit, and nothing else would bring
+    /// her back.
+    nonisolated static let swapScript = """
+    PID="$1"
+    TARGET="$2"
+    NEW_APP="$3"
+    STAGING="$4"
+    VERSION="$5"
+    BACKUP="${TARGET}.old"
+
+    give_up() {
+      rm -rf "$STAGING"
+      open "$TARGET" --args \(failedUpdateFlag) "$VERSION"
+      exit 1
+    }
+
+    # Wait up to 15s for the current process to finish shutting down.
+    i=0
+    while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 75 ]; do
+      sleep 0.2
+      i=$((i + 1))
+    done
+
+    rm -rf "$BACKUP"
+    mv "$TARGET" "$BACKUP" || give_up
+    if ! mv "$NEW_APP" "$TARGET"; then
+      rm -rf "$TARGET"
+      mv "$BACKUP" "$TARGET"
+      give_up
+    fi
+
+    rm -rf "$BACKUP" "$STAGING"
+    open -n "$TARGET"
+    """
+
     func installAndRelaunch(stagedApp: URL,
                             stagingDir: URL,
+                            version: AppVersion,
                             beforeTerminate: () -> Void) throws {
         let targetApp = Bundle.main.bundleURL
         guard targetApp.pathExtension == "app" else {
@@ -358,42 +425,11 @@ final class AppUpdater {
         beforeTerminate()
 
         let pid = ProcessInfo.processInfo.processIdentifier
-        let swapScript = """
-        PID="$1"
-        TARGET="$2"
-        NEW_APP="$3"
-        STAGING="$4"
-        BACKUP="${TARGET}.old"
-
-        # Wait up to 15s for the current process to finish shutting down.
-        i=0
-        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 75 ]; do
-          sleep 0.2
-          i=$((i + 1))
-        done
-
-        rm -rf "$BACKUP"
-        if mv "$TARGET" "$BACKUP"; then
-          if mv "$NEW_APP" "$TARGET"; then
-            rm -rf "$BACKUP"
-          else
-            mv "$BACKUP" "$TARGET"
-            rm -rf "$STAGING"
-            exit 1
-          fi
-        else
-          rm -rf "$STAGING"
-          exit 1
-        fi
-
-        rm -rf "$STAGING"
-        open -n "$TARGET"
-        """
-
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-        helper.arguments = ["-c", swapScript, "coco-updater",
-                            String(pid), targetApp.path, stagedApp.path, stagingDir.path]
+        helper.arguments = ["-c", Self.swapScript, "coco-updater",
+                            String(pid), targetApp.path, stagedApp.path, stagingDir.path,
+                            version.description]
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice

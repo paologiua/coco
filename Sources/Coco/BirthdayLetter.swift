@@ -44,7 +44,8 @@ final class BirthdayLetter {
     private var letterImage: NSImage?
     private var elapsed = 0.0
 
-    var isLetterOpen: Bool { letter != nil }
+    /// True while the letter or its invitation is up, and nothing should interrupt it.
+    var isOnScreen: Bool { letter != nil || invitation != nil }
 
     // MARK: - The invitation
 

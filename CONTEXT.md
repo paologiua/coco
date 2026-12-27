@@ -60,7 +60,7 @@ What Coco is doing right now: resting, walking, flying, eating, playing, sleepin
 Two different sleeps, distinguished by what wakes her.
 
 - A **Nap** is triggered by the machine going idle. Any human activity ends it.
-- **Deep Sleep** is triggered by Energy running out. Human activity does *not* end it; she sleeps until Energy is substantially restored. She can be dragged awake, but stays drowsy. **Sleep** from the menu is a Deep Sleep with a timer on it, and it ends when that timer says so.
+- **Deep Sleep** is triggered by Energy running out. Human activity does *not* end it; she sleeps until Energy is substantially restored. She can be dragged awake, and then stays up for about five minutes, drowsy, before exhaustion can claim her again. **Sleep** from the menu is a Deep Sleep with a timer on it, and it ends when that timer says so.
 
 The distinction exists so that Energy can actually recover: a sleep that any mouse movement interrupts is a sleep that never happens.
 
@@ -76,7 +76,7 @@ now — she hatches out of an egg the first time, and hands over a letter on her
 
 ## Birthday
 
-A date the human configures. On that day Coco enters **Party State**, which **overrides Mood entirely** — she is festive regardless of her Needs — and shows a personal message once, on the first launch of the day.
+A date the human configures; 29 February is kept on the 28th in years without one. On that day Coco enters **Party State**, which **overrides Mood entirely** — she is festive regardless of her Needs — and shows a personal message once, on the first launch of the day.
 
 ## Party State
 

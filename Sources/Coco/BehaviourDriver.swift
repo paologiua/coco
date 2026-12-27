@@ -1765,6 +1765,9 @@ final class BehaviourDriver {
             return ctx.perch
         case .reacting(let ctx):
             return ctx.perch
+        case .dragged(let ctx):
+            // Still set only if she was clicked rather than carried off.
+            return ctx.perchBeforeDrag
         default:
             return nil
         }
@@ -2399,8 +2402,10 @@ final class BehaviourDriver {
                              airCatch: flourish)
     }
 
-    /// Being petted: eyes closing and scrunching, twice, then opening.
+    /// Being petted: eyes closing and scrunching, twice, then opening. The hand that did
+    /// it is welcome to stay; flying off is how she says she has had enough.
     func acceptPetting() {
+        welcomeCursor()
         let savedPerch: ActivePerch?
         if case .dragged(let ctx) = state, let saved = ctx.perchBeforeDrag {
             snapToPerchRim(saved)
@@ -2660,7 +2665,7 @@ final class BehaviourDriver {
     /// Snap Coco's feet squarely onto the visible floor before playing a grounded reaction.
     func snapToFloor(in screen: NSRect) { position.y = floorY(in: screen) }
 
-    /// The hand that has just fed her is welcome.
+    /// The hand that has just fed or petted her is welcome.
     func welcomeCursor() { cursorIsWelcome = true }
 
     // MARK: - Space Switch Arrival
@@ -2788,6 +2793,46 @@ final class BehaviourDriver {
                                       targetPerch: targetPerch)
         transition(to: .spaceEntry(flight))
         return .flyIn(fromEdge: edge, needsEdgeFade: needsEdgeFade)
+    }
+
+    /// How far outside the screen's bounds she may be before she counts as lost. Covers
+    /// the few points by which resting on the floor and `originBounds` disagree.
+    private static let offScreenTolerance = 24.0
+
+    /// Bring her back when the displays changed and left her, or wherever she was headed,
+    /// outside `screen`. Returns whether she had to be moved.
+    @discardableResult
+    func returnToScreen(_ screen: NSRect) -> Bool {
+        var spots = [position]
+        switch state {
+        case .dragged:                       return false
+        case .walking(let ctx):              spots.append(ctx.target)
+        case .flying(let ctx):               spots.append(ctx.target)
+        case .perchTakeoff(let departure):   spots.append(departure.destination)
+        case .perchingApproach(let flight):  spots.append(flight.landing)
+        // Starts beyond the bezel on purpose: only where she lands matters.
+        case .spaceEntry(let flight):        spots = [flight.landing]
+        case .sleeping(let ctx):             if let landing = ctx.landing { spots.append(landing) }
+        default:                             break
+        }
+        let limit = originBounds(in: screen)
+        let slack = Self.offScreenTolerance
+        let isInside = spots.allSatisfy {
+            $0.x >= limit.x.lowerBound - slack && $0.x <= limit.x.upperBound + slack
+                && $0.y >= limit.y.lowerBound - slack && $0.y <= limit.y.upperBound + slack
+        }
+        if isInside { return false }
+
+        if sim.sleep != .awake {
+            settleSleepingOnNewSpace(in: screen)
+        } else if isFocusing {
+            settleFocusSilentlyOnNewSpace(in: screen)
+        } else {
+            position = CGPoint(x: min(max(position.x, limit.x.lowerBound), limit.x.upperBound),
+                               y: floorY(in: screen))
+            transitionToResting()
+        }
+        return true
     }
 
     private func settleSleepingOnNewSpace(in screen: NSRect) {

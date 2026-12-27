@@ -30,6 +30,19 @@ enum HatSchedule {
         let eventKey: String
     }
 
+    /// Whether `date` is the day `birthday` is celebrated. Someone born on 29 February is
+    /// celebrated on the 28th in the years that have no 29th, rather than not at all.
+    static func isBirthday(_ birthday: DateComponents?,
+                           on date: Date,
+                           calendar: Calendar = .current) -> Bool {
+        guard let bMonth = birthday?.month, let bDay = birthday?.day else { return false }
+        let today = calendar.dateComponents([.month, .day], from: date)
+        guard today.month == bMonth else { return false }
+        if today.day == bDay { return true }
+        return bMonth == 2 && bDay == 29 && today.day == 28
+            && calendar.range(of: .day, in: .month, for: date)?.count == 28
+    }
+
     /// Returns the hat that should activate automatically on `date`, if any:
     /// - Coco's birthday: `.party` (takes precedence over seasonal holidays)
     /// - New Year (Dec 31 and Jan 1): `.party`
@@ -42,8 +55,7 @@ enum HatSchedule {
             return nil
         }
 
-        if let bMonth = birthday?.month, let bDay = birthday?.day,
-           month == bMonth, day == bDay {
+        if isBirthday(birthday, on: date, calendar: calendar) {
             return AutomaticOccasion(hat: .party, eventKey: "birthday-\(year)")
         }
 

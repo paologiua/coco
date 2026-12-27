@@ -4,7 +4,8 @@ import Testing
 
 @MainActor
 struct BehaviourTests {
-    let now = Date()
+    /// Fixed, and not her birthday: on that day she is happy whatever a test starves her of.
+    let now = Date(timeIntervalSince1970: 1_757_000_000)
     let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
 
     /// Named rather than interchangeable, so a test can tell which clip is playing.
@@ -2390,5 +2391,75 @@ struct BehaviourTests {
                                                    openEdges: [.right],
                                                    cursor: CGPoint(x: -5000, y: -5000))
         #expect(borderedLeft == .flyIn(fromEdge: .left, needsEdgeFade: true))
+    }
+
+    // MARK: - Petting & Display Changes
+
+    private var testWindow: Perch {
+        Perch(id: 42, frame: CGRect(x: 200, y: 100, width: 500, height: 300),
+              exposedTopSpans: [292...664], isApplicationWindow: true)
+    }
+
+    @Test func aPettedCocoDoesNotFleeTheHandThatPettedHer() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)))
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen)))
+        driver.stay(for: 60)
+        driver.beginDrag()
+        driver.acceptPetting()
+        let hand = driver.bodyCentre
+        for _ in 0..<40 { driver.tick(dt: 0.1, now: now, cursor: hand, screen: screen) }
+        #expect(driver.behaviour == .resting)
+
+        // The welcome lasts only as long as the hand stays.
+        driver.tick(dt: 0.1, now: now, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+        driver.stay(for: 60)
+        driver.tick(dt: 0.1, now: now, cursor: driver.bodyCentre, screen: screen)
+        #expect(driver.behaviour == .walking || driver.behaviour == .flying)
+    }
+
+    @Test func pettedPastHerLimitOnAPerchSheAlwaysTakesOff() throws {
+        // Repeated because the bug was a 40% roll.
+        for _ in 0..<25 {
+            let driver = try makeDriver(Simulation(state: .fresh(now: now)))
+            driver.availablePerches = [testWindow]
+            driver.beginDrag()
+            driver.dragged(to: CGPoint(x: 360, y: 430))
+            driver.endDrag(screen: screen)
+            for _ in 0..<60 where driver.behaviour != .perched {
+                driver.tick(dt: 0.05, now: now, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            }
+            try #require(driver.behaviour == .perched)
+            driver.beginDrag()
+            driver.flee(from: driver.bodyCentre, in: screen)
+            #expect(driver.behaviour == .perchTakeoff)
+        }
+    }
+
+    @Test func losingHerDisplayBringsHerBackAwakeOrAsleep() throws {
+        let external = CGRect(x: 1000, y: 900, width: 1000, height: 800)
+        let nowhere = CGPoint(x: -5000, y: -5000)
+
+        let awake = try makeDriver(Simulation(state: .fresh(now: now)))
+        awake.moveTo(CGPoint(x: 1500, y: 1300))
+        awake.stay(for: 60)
+        #expect(!awake.returnToScreen(external))
+        #expect(awake.returnToScreen(screen))
+        #expect(screen.contains(awake.bodyCentre))
+        #expect(!awake.returnToScreen(screen))
+
+        let sleeper = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.sleep = .deep
+            state.needs.energy = 10
+            return state
+        }())
+        let asleep = try makeDriver(sleeper)
+        asleep.moveTo(CGPoint(x: 1500, y: 1300))
+        for _ in 0..<200 { asleep.tick(dt: 0.05, now: now, cursor: nowhere, screen: external) }
+        try #require(asleep.behaviour == .sleeping)
+        #expect(asleep.returnToScreen(screen))
+        for _ in 0..<20 { asleep.tick(dt: 0.05, now: now, cursor: nowhere, screen: screen) }
+        #expect(asleep.behaviour == .sleeping)
+        #expect(screen.contains(asleep.bodyCentre))
     }
 }

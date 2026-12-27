@@ -136,6 +136,17 @@ struct SavedState: Codable {
     }
 }
 
+extension SavedState {
+    /// The state after "Start over": new in every way except whether she starts at login.
+    /// The login item is registered with macOS and outlives the reset, so forgetting it
+    /// here made the next change in Settings silently unregister it.
+    func startedOver(now: Date = Date()) -> SavedState {
+        var state = SavedState.fresh(now: now)
+        state.launchAtLogin = launchAtLogin
+        return state
+    }
+}
+
 /// Reads and writes `SavedState` to Application Support.
 struct Store {
     let url: URL
@@ -150,16 +161,29 @@ struct Store {
     /// A missing or corrupt file starts Coco fresh rather than crashing. Losing her
     /// needs is a disappointment; refusing to launch on her birthday is a disaster.
     func load(now: Date = Date()) -> SavedState {
-        guard let data = try? Data(contentsOf: url) else { return .fresh(now: now) }
+        guard FileManager.default.fileExists(atPath: url.path) else { return .fresh(now: now) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let state = try? decoder.decode(SavedState.self, from: data) else {
+        guard let data = try? Data(contentsOf: url),
+              let state = try? decoder.decode(SavedState.self, from: data) else {
             // Keep the unreadable file rather than overwrite it: if it can be salvaged
             // by hand later, it is the only copy of how long she has been alive.
-            try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("corrupt"))
+            try? FileManager.default.moveItem(at: url, to: unusedCorruptURL())
             return .fresh(now: now)
         }
         return state
+    }
+
+    /// `state.json.corrupt`, then `.corrupt-2`, `.corrupt-3`… Moving onto a name already
+    /// taken fails, which left the second unreadable file to be overwritten.
+    private func unusedCorruptURL() -> URL {
+        var candidate = url.appendingPathExtension("corrupt")
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = url.appendingPathExtension("corrupt-\(n)")
+            n += 1
+        }
+        return candidate
     }
 
     func save(_ state: SavedState) {

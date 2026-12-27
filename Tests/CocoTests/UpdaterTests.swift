@@ -122,4 +122,89 @@ struct UpdaterTests {
         let hash = try AppUpdater.sha256Hex(of: tmp)
         #expect(hash == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
     }
+
+    @Test func aBundleWhoseVersionIsNotItsTagIsRejected() throws {
+        let tag = AppVersion(major: 1, minor: 1, patch: 0)
+        try AppUpdater.verifyVersion("1.1.0", matches: tag)
+        #expect(throws: UpdateError.self) { try AppUpdater.verifyVersion("1.0.2", matches: tag) }
+        #expect(throws: UpdateError.self) { try AppUpdater.verifyVersion(nil, matches: tag) }
+    }
+
+    @Test func theFailedVersionIsReadFromTheRelaunchArguments() {
+        #expect(AppUpdater.failedVersion(in: ["Coco", "--update-failed", "1.1.0"])
+                == AppVersion(major: 1, minor: 1, patch: 0))
+        #expect(AppUpdater.failedVersion(in: ["Coco", "--update-failed"]) == nil)
+        #expect(AppUpdater.failedVersion(in: ["Coco"]) == nil)
+    }
+
+    /// Runs the real swap script on scratch folders, with `open` replaced by a stub that
+    /// records how it was called.
+    private func runSwap(prepare: (_ apps: URL, _ staging: URL) throws -> Void)
+        throws -> (apps: URL, opened: String, cleanUp: () -> Void) {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("coco-swap-\(UUID().uuidString)")
+        let apps = root.appendingPathComponent("apps"), staging = root.appendingPathComponent("staging")
+        let bin = root.appendingPathComponent("bin"), log = root.appendingPathComponent("opened")
+        for dir in [apps.appendingPathComponent("Coco.app"), staging, bin] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try Data("old".utf8).write(to: apps.appendingPathComponent("Coco.app/version"))
+        let stub = bin.appendingPathComponent("open")
+        try Data("#!/bin/sh\necho \"$@\" >> '\(log.path)'\n".utf8).write(to: stub)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        try prepare(apps, staging)
+
+        // A process that has already exited, standing in for the Coco being replaced.
+        let gone = Process()
+        gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try gone.run()
+        gone.waitUntilExit()
+
+        let sh = Process()
+        sh.executableURL = URL(fileURLWithPath: "/bin/sh")
+        sh.arguments = ["-c", AppUpdater.swapScript, "coco-updater", String(gone.processIdentifier),
+                        apps.appendingPathComponent("Coco.app").path,
+                        staging.appendingPathComponent("Coco.app").path, staging.path, "1.1.0"]
+        sh.environment = ["PATH": "\(bin.path):/usr/bin:/bin"]
+        sh.standardError = FileHandle.nullDevice
+        try sh.run()
+        sh.waitUntilExit()
+        let opened = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        return (apps, opened, {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: apps.path)
+            try? fm.removeItem(at: root)
+        })
+    }
+
+    private func installedVersion(in apps: URL) -> String? {
+        try? String(contentsOf: apps.appendingPathComponent("Coco.app/version"), encoding: .utf8)
+    }
+
+    @Test func aSuccessfulSwapOpensTheNewBundle() throws {
+        let run = try runSwap { _, staging in
+            let app = staging.appendingPathComponent("Coco.app")
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+            try Data("new".utf8).write(to: app.appendingPathComponent("version"))
+        }
+        defer { run.cleanUp() }
+        #expect(installedVersion(in: run.apps) == "new")
+        #expect(run.opened.contains("-n"))
+        #expect(!run.opened.contains(AppUpdater.failedUpdateFlag))
+    }
+
+    @Test func aFailedSwapReopensTheOldBundle() throws {
+        // The new bundle is missing, so the swap fails halfway and is rolled back.
+        let rolledBack = try runSwap { _, _ in }
+        defer { rolledBack.cleanUp() }
+        #expect(installedVersion(in: rolledBack.apps) == "old")
+        #expect(rolledBack.opened.contains("--update-failed 1.1.0"))
+
+        // The old bundle cannot even be moved aside.
+        let denied = try runSwap { apps, _ in
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: apps.path)
+        }
+        defer { denied.cleanUp() }
+        #expect(installedVersion(in: denied.apps) == "old")
+        #expect(denied.opened.contains("--update-failed 1.1.0"))
+    }
 }

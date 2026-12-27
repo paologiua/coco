@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // leave it armed to wipe her again.
         var loaded = store.load()
         if loaded.resetOnNextLaunch == true {
-            loaded = .fresh()
+            loaded = loaded.startedOver()
             store.save(loaded)
             NSLog("Coco: state reset on launch")
         }
@@ -145,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !hasHatched { pauseReasons.insert(.unhatched) }
         if sim.state.hidden { pauseReasons.insert(.hidden) }
+        pauseReasons.formUnion(Self.currentSystemPauseReasons())
         if pauseReasons.isEmpty {
             resumedAt = launchNow
             retime(to: targetTickHz())
@@ -154,7 +155,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startHatchingIfNeeded()
     }
 
+    /// Lock and display sleep are otherwise learned only from notifications, and one that
+    /// was posted before launch never arrives: an update installed on a locked Mac left
+    /// her running all night. The observers are already in place when this is asked, so
+    /// the matching unlock or wake is not missed.
+    private static func currentSystemPauseReasons() -> Set<PauseReason> {
+        var reasons: Set<PauseReason> = []
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { reasons.insert(.screenLocked) }
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { reasons.insert(.screenSleep) }
+        return reasons
+    }
+
+    /// Opening Coco again while she is running. When the menu bar is full macOS drops her
+    /// icon, and this is then the only way left to undo Hide Coco.
+    func applicationShouldHandleReopen(_ sender: NSApplication,
+                                       hasVisibleWindows flag: Bool) -> Bool {
+        if hasHatched, sim.state.hidden { toggleHidden() }
+        return false
+    }
+
+    /// A display was plugged in, unplugged, rearranged or resized. Runs while paused too:
+    /// undocking a closed laptop is exactly that case.
+    private func returnToScreenIfLost() {
+        guard hasHatched, let screen = currentScreen() else { return }
+        windowObserver.markDirty(environmentChanged: true)
+        driver.availablePerches = windowObserver.refreshIfNeeded(now: Date(), mode: .activePerch)
+        guard driver.returnToScreen(screen.visibleFrame) else { return }
+        view.sprite = driver.frame
+        view.facingRight = driver.facingRight
+        panel.setFrameOrigin(driver.displayPosition)
+    }
+
     private func installSystemObservers() {
+        workspaceObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.returnToScreenIfLost() }
+        })
         let ws = NSWorkspace.shared.notificationCenter
         // When the human switches Spaces, Coco stays behind on the departing desktop
         // rather than popping abruptly via `.canJoinAllSpaces`. Once the new Space
@@ -223,6 +261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateFocusDisplay(now: now)
         showMood()
         retime(to: targetTickHz())
+        // A Space change that arrived while she was paused was ignored. A panel that is
+        // not on screen at all is about to be shown by whoever cleared the reason.
+        if sim.spaceSwitchBehavior == .flyIn, panel.isVisible, !panel.isOnActiveSpace {
+            handleActiveSpaceDidChange()
+        }
     }
 
     private func targetTickHz() -> Double {
@@ -237,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// about while the first one is still hatching.
     private func startHatchingIfNeeded() {
         guard !hasHatched else { return }
-        let screen = (panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let screen = currentVisibleFrame()
         panel.orderOut(nil)
         hatching.onHatched = { [weak self] bird in
             guard let self else { return }
@@ -321,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onRelease = { [weak self] wasClick in self?.endDrag(wasClick: wasClick) }
         panel.contentView = view
 
-        let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? lastVisibleFrame
         let start = keepPosition ?? CGPoint(x: screen.maxX - panel.frame.width - 60,
                                             y: screen.minY + 10)
         driver = BehaviourDriver(sim: sim, sprites: sprites,
@@ -648,13 +691,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if kind == .hoop, sim.needs.energy < 15 { driver.refuse(); return }
         if kind == .seedCatch, !sim.canPlaySeedCatch { driver.refuse(); return }
         interactionKind = kind
+        pointerReachedScreen = false
         hoopGame = HoopGame()
         seedCatchGame = SeedCatchGame()
         driver.isWatchingForToss = (kind == .seedCatch)
         interaction.onClick = { [weak self] in
             guard let self else { return }
             if self.interactionKind == .seedCatch {
-                let screen = self.currentScreen().visibleFrame
+                let screen = self.currentVisibleFrame()
                 if let origin = self.seedCatchGame.toss(from: NSEvent.mouseLocation,
                                                         bird: self.driver.bodyCentre,
                                                         in: screen) {
@@ -688,7 +732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.driver.isWatchingForToss = false
             self.driver.interactionTarget = nil
             self.driver.interactionStyle = .waitBeside
-            let screen = self.currentScreen().visibleFrame
+            let screen = self.currentVisibleFrame()
             self.driver.settle(screen: screen)
             if earned {
                 self.perform(self.sim.play(), celebrateWith: .note, count: 4,
@@ -705,6 +749,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Set once the pointer has been on Coco's screen during this interaction. Her menu can
+    /// be opened from another display's menu bar, and leaving her screen only means
+    /// something after having been on it.
+    private var pointerReachedScreen = false
+
     private func updateInteraction(dt: Double, screen: NSRect) {
         guard let kind = interactionKind else { return }
         guard sim.sleep == .awake else {
@@ -719,9 +768,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard screen.contains(NSEvent.mouseLocation) else {
-            interaction.finish()
+            // Not there yet: the interaction's own timeout ends it if it never arrives.
+            if pointerReachedScreen { interaction.finish() }
             return
         }
+        pointerReachedScreen = true
         let mouse = NSEvent.mouseLocation
         if kind == .hoop {
             // The hoop is a moving target: she keeps chasing it for as long as it is up.
@@ -836,7 +887,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowObserver.markDirty()
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
         sim.startFocus(at: now)
-        driver.beginFocus(now: now, in: currentScreen().visibleFrame)
+        driver.beginFocus(now: now, in: currentVisibleFrame())
         updateFocusDisplay(now: now)
     }
 
@@ -880,7 +931,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() {
         interaction.finish()
         settings.show(month: sim.state.birthdayMonth, day: sim.state.birthdayDay,
-                      launchAtLogin: sim.state.launchAtLogin, scale: scale,
+                      launchAtLogin: sim.state.launchAtLogin
+                          || SMAppService.mainApp.status == .enabled,
+                      scale: scale,
                       resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false,
                       updateMode: sim.state.effectiveUpdateMode,
                       focusDurationMinutes: sim.focusDurationMinutes,
@@ -944,6 +997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var canRunBackgroundUpdate: Bool {
         hasHatched && !isDragging && interactionKind == nil && !sim.isFocusing
+            && !birthdayLetter.isOnScreen && !settings.isVisible
     }
 
     private func checkForUpdates(userInitiated: Bool) {
@@ -954,7 +1008,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settings.setUpdateStatus("Checking for updates…", checking: true)
         }
 
-        Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let result = try await self.updater.checkForUpdates()
@@ -968,6 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         self.settings.setUpdateStatus("Coco \(release.version) is available.", checking: false)
                         self.confirmAndInstall(release)
                     } else {
+                        guard !Task.isCancelled, self.updater.failedVersion != release.version else { return }
                         switch self.sim.state.effectiveUpdateMode {
                         case .automatic:
                             guard self.canRunBackgroundUpdate else { return }
@@ -989,6 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+        if !userInitiated { updater.trackBackgroundTask(task) }
     }
 
     private func confirmAndInstall(_ release: ReleaseInfo) {
@@ -1017,18 +1073,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if userInitiated {
             settings.setUpdateStatus("Downloading Coco \(release.version)…", checking: true)
         }
-        Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let staged = try await self.updater.downloadAndVerify(release)
                 if userInitiated {
                     self.settings.setUpdateStatus("Installing Coco \(release.version)…", checking: true)
-                } else if !self.canRunBackgroundUpdate {
+                } else if Task.isCancelled || !self.canRunBackgroundUpdate
+                            || self.sim.state.effectiveUpdateMode != .automatic {
                     try? FileManager.default.removeItem(at: staged.stagingDir)
                     return
                 }
                 try self.updater.installAndRelaunch(stagedApp: staged.appURL,
-                                                    stagingDir: staged.stagingDir) {
+                                                    stagingDir: staged.stagingDir,
+                                                    version: release.version) {
                     self.interaction.finish()
                     self.sim.advance(to: Date())
                     self.store.save(self.sim.state)
@@ -1049,6 +1107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+        if !userInitiated { updater.trackBackgroundTask(task) }
     }
 
     // MARK: - Loop
@@ -1093,7 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sim.advance(to: now)
             if sim.consumeFocusCompletion() {
                 interaction.finish()
-                driver.completeFocus(now: now, in: currentScreen().visibleFrame)
+                driver.completeFocus(now: now, in: currentVisibleFrame())
             }
             updateFocusDisplay(now: now)
             showMood()
@@ -1105,7 +1164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             store.save(sim.state)
         }
 
-        let screen = currentScreen().visibleFrame
+        let screen = currentVisibleFrame()
         let observerMode: WindowObserver.Mode
         if isDragging || interactionKind != nil {
             observerMode = .paused
@@ -1143,13 +1202,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Screen currently containing Coco's drawn body (supports multi-monitor and negative
     /// coordinates reliably, even when dragged across displays or flying in from off-screen).
-    private func currentScreen() -> NSScreen {
+    /// `nil` only while no display is connected at all.
+    private func currentScreen() -> NSScreen? {
         let anchor = driver.screenAnchorPoint
         if let containing = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) {
             return containing
         }
-        return panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        return panel.screen ?? NSScreen.main ?? NSScreen.screens.first
     }
+
+    /// The area Coco may use, remembered from the last time there was a display: with the
+    /// only monitor unplugged she carries on where she was rather than crashing.
+    private func currentVisibleFrame() -> NSRect {
+        if let frame = currentScreen()?.visibleFrame { lastVisibleFrame = frame }
+        return lastVisibleFrame
+    }
+
+    private var lastVisibleFrame = NSRect(x: 0, y: 0, width: 1440, height: 900)
 
     /// Horizontal edges of `screen` that are true outer monitor bezels rather than
     /// shared borders with an adjacent display.
@@ -1172,7 +1241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func handleActiveSpaceDidChange() {
-        let screen = currentScreen()
+        guard let screen = currentScreen() else { return }
         let directionEdge = spaceTracker.entryEdge(for: screen)
 
         guard hasHatched, !sim.state.hidden, pauseReasons.isEmpty else { return }
@@ -1315,7 +1384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard hasHatched else { return }
         isDragging = false
         grabOffset = nil
-        let screen = currentScreen().visibleFrame
+        let screen = currentVisibleFrame()
 
         guard wasClick else {
             windowObserver.markDirty()
@@ -1366,7 +1435,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer?.invalidate()
         timer = nil
         let ws = NSWorkspace.shared.notificationCenter
-        workspaceObservers.forEach { ws.removeObserver($0) }
+        workspaceObservers.forEach {
+            ws.removeObserver($0)
+            NotificationCenter.default.removeObserver($0)
+        }
         workspaceObservers.removeAll()
         let dnc = DistributedNotificationCenter.default()
         distributedObservers.forEach { dnc.removeObserver($0) }
