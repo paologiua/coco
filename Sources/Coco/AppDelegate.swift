@@ -181,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard hasHatched, let screen = currentScreen() else { return }
         windowObserver.markDirty(environmentChanged: true)
         driver.availablePerches = windowObserver.refreshIfNeeded(now: Date(), mode: .activePerch)
-        guard driver.returnToScreen(screen.visibleFrame) else { return }
+        guard driver.returnToScreen(Self.habitat(of: screen)) else { return }
         view.sprite = driver.frame
         view.facingRight = driver.facingRight
         panel.setFrameOrigin(driver.displayPosition)
@@ -732,8 +732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.driver.isWatchingForToss = false
             self.driver.interactionTarget = nil
             self.driver.interactionStyle = .waitBeside
-            let screen = self.currentVisibleFrame()
-            self.driver.settle(screen: screen)
+            self.driver.settle(screen: self.currentHabitat())
             if earned {
                 self.perform(self.sim.play(), celebrateWith: .note, count: 4,
                              reacting: { self.driver.celebrate() })
@@ -887,7 +886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowObserver.markDirty()
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
         sim.startFocus(at: now)
-        driver.beginFocus(now: now, in: currentVisibleFrame())
+        driver.beginFocus(now: now, in: currentHabitat())
         updateFocusDisplay(now: now)
     }
 
@@ -1152,7 +1151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sim.advance(to: now)
             if sim.consumeFocusCompletion() {
                 interaction.finish()
-                driver.completeFocus(now: now, in: currentVisibleFrame())
+                driver.completeFocus(now: now, in: currentHabitat())
             }
             updateFocusDisplay(now: now)
             showMood()
@@ -1175,7 +1174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: observerMode)
         updateInteraction(dt: dt, screen: screen)
-        driver.tick(dt: dt, now: now, cursor: NSEvent.mouseLocation, screen: screen)
+        driver.tick(dt: dt, now: now, cursor: NSEvent.mouseLocation,
+                    screen: interactionKind == nil ? currentHabitat() : screen)
         if driver.isAirborne { sim.spendFlightEnergy(seconds: dt) }
 
         if driver.behaviour == .sleeping {
@@ -1211,7 +1211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return panel.screen ?? NSScreen.main ?? NSScreen.screens.first
     }
 
-    /// The area Coco may use, remembered from the last time there was a display: with the
+    /// The area clear of the menu bar and the Dock, where the games are played. Remembered from the last time there was a display: with the
     /// only monitor unplugged she carries on where she was rather than crashing.
     private func currentVisibleFrame() -> NSRect {
         if let frame = currentScreen()?.visibleFrame { lastVisibleFrame = frame }
@@ -1219,6 +1219,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var lastVisibleFrame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+    /// Where Coco lives the rest of the time: down to the real bottom edge of the screen,
+    /// beside the Dock. Keeping off the Dock itself is the driver's job.
+    private static func habitat(of screen: NSScreen) -> NSRect {
+        let visible = screen.visibleFrame
+        return NSRect(x: visible.minX, y: screen.frame.minY,
+                      width: visible.width, height: visible.maxY - screen.frame.minY)
+    }
+
+    private func currentHabitat() -> NSRect {
+        currentScreen().map(Self.habitat(of:)) ?? lastVisibleFrame
+    }
 
     /// Horizontal edges of `screen` that are true outer monitor bezels rather than
     /// shared borders with an adjacent display.
@@ -1271,7 +1283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowObserver.markDirty(environmentChanged: true)
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: .activePerch)
 
-        let arrival = driver.arriveOnNewSpace(visibleScreen: screen.visibleFrame,
+        let arrival = driver.arriveOnNewSpace(visibleScreen: Self.habitat(of: screen),
                                               fullScreen: screen.frame,
                                               entryEdge: directionEdge,
                                               openEdges: openHorizontalEdges(for: screen),
@@ -1384,7 +1396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard hasHatched else { return }
         isDragging = false
         grabOffset = nil
-        let screen = currentVisibleFrame()
+        let screen = currentHabitat()
 
         guard wasClick else {
             windowObserver.markDirty()
@@ -1403,7 +1415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // brake on a held-down mouse button farming affection; it has no business
         // deciding whether she can be given her present.
         if sim.isBirthday(on: Date()), outcome != .refused(.asleep) {
-            birthdayLetter.offer(on: screen)
+            birthdayLetter.offer(on: currentVisibleFrame())
         }
 
         if outcome == .done {

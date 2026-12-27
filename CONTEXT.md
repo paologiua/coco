@@ -55,6 +55,20 @@ Nothing is running behind it either — the loop starts when she does, and her s
 
 What Coco is doing right now: resting, walking, flying, eating, playing, sleeping, being dragged, being petted, celebrating. Exactly one at a time. Behaviour is chosen by Coco (autonomously, or in response to her Needs) or forced by the human (dragging, an Action).
 
+## Ground, Perch, Dock
+
+Where Coco stops. About 60% of her time she is standing on something, and the other 40% she is in
+the air, where she also pauses, always well up: never just short of what is below her.
+
+- A **Perch** is a ledge: the top edge of a window, or of the **Dock**. She sits, preens,
+  strolls, hops, looks for crumbs and nibbles corners on both alike. A window that moves drops her; the Dock may widen under her
+  as applications open, and she only leaves when she loses her footing.
+- The **Ground** is the bottom edge of the screen, and exists only where there is no Dock. The two
+  stand in for each other: with a Dock she sits on it and never on the Ground, not even beside it.
+
+She may fly past the Dock but never stops below its top. If it appears while she is on the Ground,
+awake or asleep, she flies off.
+
 ## Nap and Deep Sleep
 
 Two different sleeps, distinguished by what wakes her.

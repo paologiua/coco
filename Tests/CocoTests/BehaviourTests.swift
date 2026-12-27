@@ -15,6 +15,8 @@ struct BehaviourTests {
     /// frame, anything reading the current frame's geometry looks stable in a test and
     /// swings with the wingbeat in the app.
     func fixture(_ name: String, inset: CGFloat = 0, lift: CGFloat = 0) throws -> Sprite {
+        let key = "\(name) \(inset) \(lift)"
+        if let made = Self.fixtures[key] { return made }
         let image = NSImage(size: Canvas.size)
         image.lockFocus()
         NSColor.green.setFill()
@@ -29,8 +31,13 @@ struct BehaviourTests {
         // proves nothing about the code that has to cope with it.
         NSRect(x: 51 + inset, y: 27 + lift, width: 105 - inset, height: 81 - lift).fill()
         image.unlockFocus()
-        return try #require(Sprite(name: name, source: image))
+        let sprite = try #require(Sprite(name: name, source: image))
+        Self.fixtures[key] = sprite
+        return sprite
     }
+
+    /// Drawing them is most of what a test costs, and they never change.
+    @MainActor private static var fixtures: [String: Sprite] = [:]
 
     func makeDriver(_ sim: Simulation, withPerchPreen: Bool = false,
                     withPerchLand: Bool = false,
@@ -224,7 +231,7 @@ struct BehaviourTests {
         // going through `enter`, so the walk cycle used to keep playing while she
         // stood still — invisible while walking was the resting pose slid sideways.
         var walked = false
-        for i in 0..<600 {
+        for i in 0..<20000 {
             driver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
                         cursor: CGPoint(x: -5000, y: -5000), screen: screen)
             if driver.behaviour == .walking { walked = true }
@@ -242,7 +249,7 @@ struct BehaviourTests {
         let driver = try makeDriver(sim)
         driver.moveTo(CGPoint(x: 400, y: screen.minY))
         var seen: Set<String> = []
-        for i in 0..<600 {
+        for i in 0..<20000 {
             driver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
                         cursor: CGPoint(x: -5000, y: -5000), screen: screen)
             if driver.behaviour == .walking { seen.insert(driver.frame.name) }
@@ -368,6 +375,8 @@ struct BehaviourTests {
             return state
         }())
         let driver = try makeDriver(sim)
+        // On the ground, so that nothing but the hand could make her fly.
+        driver.moveTo(CGPoint(x: 300, y: driver.floorY(in: screen)))
         let hand = driver.bodyCentre
 
         #expect(sim.feed() == .done)
@@ -597,7 +606,7 @@ struct BehaviourTests {
         var sawGroundPreen = false
         var returnedToIdleAfterPreen = false
 
-        for i in 0..<1800 {
+        for i in 0..<20000 {
             let t = now.addingTimeInterval(Double(i) * 0.1)
             driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
             if driver.behaviour == .resting && driver.frame.name.hasPrefix("perch_preen") {
@@ -613,7 +622,7 @@ struct BehaviourTests {
 
         // Verify cursor proximity still interrupts ground preening immediately.
         var interrupted = false
-        for i in 0..<1800 {
+        for i in 0..<20000 {
             let t = now.addingTimeInterval(300 + Double(i) * 0.1)
             driver.tick(dt: 0.1, now: t, cursor: farCursor, screen: screen)
             if driver.behaviour == .resting && driver.frame.name.hasPrefix("perch_preen") {
@@ -635,7 +644,8 @@ struct BehaviourTests {
         var happyChirps = 0
         var sawChirpFrame = false
         happyDriver.onChirp = { happyChirps += 1 }
-        for i in 0..<1800 {
+        // Long enough that never feeling like it is out of the question; it stops at the first.
+        for i in 0..<9000 {
             happyDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
                              cursor: farCursor, screen: screen)
             if happyDriver.behaviour == .resting && happyDriver.frame.name.hasPrefix("petted") {
@@ -714,10 +724,11 @@ struct BehaviourTests {
         let away = CGPoint(x: dropCursor.x + 350, y: dropCursor.y)
         driver.tick(dt: 0.1, now: now.addingTimeInterval(3.5), cursor: away, screen: screen)
         driver.tick(dt: 0.1, now: now.addingTimeInterval(3.6), cursor: driver.bodyCentre, screen: screen)
-        #expect(driver.behaviour == .perchTakeoff)
+        // Off she goes, into the air or on foot along the edge.
+        #expect(driver.behaviour == .perchTakeoff || driver.frame.name.hasPrefix("walk"))
     }
 
-    @Test func releasedFarFromWindowOrOverDockStillFliesAway() throws {
+    @Test func releasedFarFromAnyLedgeFliesAwayButNearTheDockSheTakesIt() throws {
         let sim = Simulation(state: .fresh(now: now))
         let driver = try makeDriver(sim)
         let window = Perch(id: 42,
@@ -736,11 +747,14 @@ struct BehaviourTests {
         driver.endDrag(screen: screen)
         #expect(driver.behaviour == .flying)
 
-        // Right over a non-application Dock surface: flies off rather than snapping to it.
+        // Just above the Dock: a ledge like any other.
         driver.beginDrag()
         driver.dragged(to: CGPoint(x: 400, y: 95))
         driver.endDrag(screen: screen)
-        #expect(driver.behaviour == .flying)
+        #expect(driver.behaviour == .perchingApproach)
+        run(driver, seconds: 3)
+        #expect(driver.behaviour == .perched)
+        #expect(driver.position.y == dock.frame.maxY)
     }
 
     @Test func releasedBetweenTwoWindowsPicksTheClosestTopEdge() throws {
@@ -920,7 +934,7 @@ struct BehaviourTests {
         var sawSpontaneousHeadbob = false
         var chirps = 0
         driver.onChirp = { chirps += 1 }
-        for i in 0..<2400 {
+        for i in 0..<12000 {
             driver.tick(dt: 0.1, now: now.addingTimeInterval(5 + Double(i) * 0.1),
                         cursor: farCursor, screen: screen)
             if driver.behaviour == .resting && driver.frame.name.hasPrefix("headbob_") {
@@ -1005,7 +1019,7 @@ struct BehaviourTests {
         var landed = false
 
         // Advance past the initial perch cooldown so she flies up autonomously.
-        for i in 0..<1800 {
+        for i in 0..<20000 {
             let t = now.addingTimeInterval(30 + Double(i) * 0.05)
             driver.tick(dt: 0.05, now: t, cursor: farCursor, screen: screen)
             if driver.behaviour == .perchingApproach {
@@ -1087,7 +1101,7 @@ struct BehaviourTests {
                            isApplicationWindow: true)
 
         let started = try #require(
-            try reachPerchedFrame(on: window, matching: { $0.frame.name.hasPrefix("walk_") }),
+            try reachPerchedFrame(on: window, matching: { $0.isHeadedForCorner }),
             "expected Coco to walk along the top rim toward a corner"
         )
         let driver = started.driver
@@ -1220,7 +1234,7 @@ struct BehaviourTests {
         // 2. Covering the targeted corner mid-walk (even before Coco's feet reach it) triggers `.falling`.
         let walking = try #require(
             try reachPerchedFrame(on: window, timeOffset: 2500,
-                                  matching: { $0.frame.name.hasPrefix("walk_") }),
+                                  matching: { $0.isHeadedForCorner }),
             "expected Coco to start walking toward a corner"
         )
         let occludedSpans: [ClosedRange<Double>] = walking.driver.facingRight
@@ -1988,7 +2002,7 @@ struct BehaviourTests {
         var t = now
 
         // Trigger enough autonomous decisions to observe at least one happy hopping stroll.
-        for _ in 0..<2500 {
+        for _ in 0..<20000 {
             t = t.addingTimeInterval(0.125)
             driver.tick(dt: 0.125, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
             if driver.behaviour == .walking, driver.isHopping {
@@ -2043,7 +2057,7 @@ struct BehaviourTests {
         hungryDriver.moveTo(CGPoint(x: 400, y: hungryDriver.floorY(in: screen)))
 
         var sawForage = false
-        for i in 0..<1800 {
+        for i in 0..<20000 {
             hungryDriver.tick(dt: 0.1, now: now.addingTimeInterval(Double(i) * 0.1),
                               cursor: farCursor, screen: screen)
             if hungryDriver.behaviour == .resting && hungryDriver.frame.name.hasPrefix("peck_") {
@@ -2468,5 +2482,487 @@ struct BehaviourTests {
         for _ in 0..<20 { asleep.tick(dt: 0.05, now: now, cursor: nowhere, screen: screen) }
         #expect(asleep.behaviour == .sleeping)
         #expect(screen.contains(asleep.bodyCentre))
+    }
+
+    // MARK: - The Dock and the bottom of the screen
+
+    private var nowhere: CGPoint { CGPoint(x: -5000, y: -5000) }
+
+    private func dockPerch(_ x: ClosedRange<Double>, height: Double = 90) -> Perch {
+        DockGeometry.perch(for: CGRect(x: x.lowerBound, y: 0,
+                                       width: x.upperBound - x.lowerBound, height: height))
+    }
+
+    private func run(_ driver: BehaviourDriver, seconds: Double, in area: CGRect? = nil,
+                     each check: () -> Bool = { true }) {
+        for _ in 0..<Int(seconds / 0.05) {
+            driver.tick(dt: 0.05, now: now, cursor: nowhere, screen: area ?? screen)
+            if !check() { return }
+        }
+    }
+
+    /// Whether she has stopped below the Dock's top, which stands in for the ground.
+    private func covers(_ dock: Perch, _ driver: BehaviourDriver) -> Bool {
+        !driver.isAirborne && driver.behaviour != .walking && driver.position.y < dock.frame.maxY - 4
+    }
+
+    /// Standing on the bottom edge of the screen at the far left, where no normal Dock reaches.
+    private func grounded(_ sim: Simulation) throws -> BehaviourDriver {
+        let driver = try makeDriver(sim, withPerchLand: true, withPerchNibble: true, withBudgieAnims: true)
+        driver.moveTo(CGPoint(x: -40, y: 0))
+        driver.stay(for: 600)
+        return driver
+    }
+
+    @Test func theDockAndTheGroundStandInForEachOther() throws {
+        let dock = dockPerch(180...820)
+        for (windows, hasDock) in [([], true), ([testWindow], true), ([], false), ([testWindow], false)] {
+            var standing = 0, inTheAir = 0, onWindow = 0, atTheBottom = 0, hovered = false
+            let bottom = hasDock ? 90.0 : 0.0
+            for _ in 0..<3 {
+                let driver = try makeDriver(Simulation(state: .fresh(now: now)),
+                                            withPerchLand: true, withPerchNibble: true, withBudgieAnims: true)
+                driver.availablePerches = windows + (hasDock ? [dock] : [])
+                run(driver, seconds: 3000) {
+                    let y = Double(driver.position.y)
+                    if !driver.isAirborne, y < bottom - 4 {
+                        Issue.record("stopped at \(driver.position), \(driver.behaviour), Dock: \(hasDock)")
+                        return false
+                    }
+                    if driver.behaviour == .resting, y != bottom {
+                        hovered = true
+                        #expect(y >= bottom + BehaviourDriver.hoverHeight, "just short of the bottom")
+                    }
+                    // Corner nibbling shakes her by a couple of points.
+                    if !driver.isAirborne, abs(y - bottom) <= 4 {
+                        standing += 1
+                        atTheBottom += 1
+                    } else if driver.behaviour == .perched {
+                        standing += 1
+                        onWindow += 1
+                    } else {
+                        inTheAir += 1
+                    }
+                    return true
+                }
+            }
+            let share = Double(standing) / Double(standing + inTheAir)
+            #expect(abs(share - 0.6) < 0.12, "standing \(share), windows \(windows.count), Dock \(hasDock)")
+            #expect(hovered && atTheBottom > 0 && (onWindow > 0) == !windows.isEmpty)
+        }
+    }
+
+    @Test func neverJustShortOfTheGroundSheComesDownToTheVeryEdge() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)))
+        driver.moveTo(CGPoint(x: 400, y: BehaviourDriver.hoverHeight - 1))
+        driver.stay(for: 60)
+        run(driver, seconds: 5) { driver.behaviour != .resting || driver.position.y != 0 }
+        #expect(driver.behaviour == .resting)
+        #expect(driver.position.y == 0)
+    }
+
+    @Test func aDockAppearingSendsHerOffTheGroundEvenBesideIt() throws {
+        for focusing in [false, true] {
+            let sim = Simulation(state: .fresh(now: now))
+            let driver = try grounded(sim)
+            if focusing {
+                sim.markFirstLaunchDone()
+                sim.startFocus(at: now)
+                try #require(sim.isFocusing)
+                driver.beginFocus(in: screen)
+            } else {
+                driver.stay(for: 60)
+            }
+            run(driver, seconds: 3)
+            try #require(driver.behaviour == .resting && driver.position.y == 0)
+            let dock = dockPerch(180...820)
+            driver.availablePerches = [dock]
+            driver.tick(dt: 0.05, now: now, cursor: nowhere, screen: screen)
+            #expect(driver.behaviour == .flying)
+            run(driver, seconds: 12) { driver.behaviour == .flying }
+            #expect(!covers(dock, driver))
+            if focusing { #expect(driver.position.y == 90) }
+        }
+    }
+
+    @Test func aDockCoveringWhereSheIsWalkingToDoesNotStopHerThere() throws {
+        for grown in [dockPerch(180...820), dockPerch(0...1000)] {
+            let driver = try grounded(Simulation(state: .fresh(now: now)))
+            driver.moveTo(CGPoint(x: 400, y: 0))
+            // Run off the only sure way: startled, until the roll comes up on foot.
+            for _ in 0..<60 where driver.behaviour != .walking {
+                driver.moveTo(CGPoint(x: 400, y: 0))
+                driver.flee(from: CGPoint(x: 600, y: 0), in: screen)
+            }
+            try #require(driver.behaviour == .walking)
+            driver.availablePerches = [grown]
+            run(driver, seconds: 30) {
+                #expect(!covers(grown, driver))
+                return driver.behaviour == .walking || driver.behaviour == .flying
+            }
+            #expect(driver.behaviour != .walking)
+        }
+    }
+
+    @Test func aDockAppearingOverHerInHerSleepStartlesHerToAClearSpot() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.sleep = .deep
+            state.needs.energy = 10
+            return state
+        }())
+        let driver = try makeDriver(sim)
+        driver.moveTo(CGPoint(x: 400, y: 0))
+        run(driver, seconds: 2)
+        try #require(driver.behaviour == .sleeping)
+
+        let dock = dockPerch(180...820)
+        driver.availablePerches = [dock]
+        driver.tick(dt: 0.05, now: now, cursor: nowhere, screen: screen)
+        #expect(driver.behaviour == .flying)
+        run(driver, seconds: 12)
+        #expect(driver.behaviour == .sleeping)
+        #expect(driver.position.y == 90)
+    }
+
+    @Test func onTheDockSheOnlyMindsLosingHerFooting() throws {
+        func perchedOnDock() throws -> BehaviourDriver {
+            let driver = try grounded(Simulation(state: .fresh(now: now)))
+            driver.availablePerches = [dockPerch(200...800)]
+            driver.beginDrag()
+            // Off to one side, so that a shorter Dock can leave her behind.
+            driver.dragged(to: CGPoint(x: 180, y: 100))
+            driver.endDrag(screen: screen)
+            run(driver, seconds: 5) { driver.behaviour != .perched }
+            try #require(driver.behaviour == .perched)
+            return driver
+        }
+
+        let calm = try perchedOnDock()
+        calm.availablePerches = [dockPerch(160...840)]
+        run(calm, seconds: 1)
+        #expect(calm.behaviour == .perched)
+
+        for lost in [[dockPerch(200...800, height: 70)], [dockPerch(200...800, height: 110)],
+                     [dockPerch(400...600)], []] {
+            let driver = try perchedOnDock()
+            driver.availablePerches = lost
+            driver.tick(dt: 0.05, now: now, cursor: nowhere, screen: screen)
+            #expect(driver.isAirborne)
+            #expect(driver.behaviour != .falling)
+        }
+    }
+
+    /// Past its rounded end she once hung in the air, with no footing to come down on.
+    @Test func theDockIsTheFloorHoweverWideItIs() throws {
+        for (dock, focusing) in [(dockPerch(180...820), false), (dockPerch(180...820), true),
+                                 (dockPerch(0...1000), false), (dockPerch(0...1000), true),
+                                 (dockPerch(100...900), false), (dockPerch(100...900), true)] {
+            let sim = Simulation(state: .fresh(now: now))
+            let driver = try grounded(sim)
+            // Out by the end of it, where the ledge is rounded.
+            driver.moveTo(CGPoint(x: -40, y: 200))
+            driver.availablePerches = [dock]
+            if focusing {
+                sim.markFirstLaunchDone()
+                sim.startFocus(at: now)
+                try #require(sim.isFocusing)
+                driver.beginFocus(in: screen)
+            }
+            run(driver, seconds: 10) { driver.behaviour != .perched }
+            #expect(driver.behaviour == .perched)
+            #expect(driver.position.y == 90)
+            run(driver, seconds: 120) {
+                #expect(!covers(dock, driver))
+                return !covers(dock, driver)
+            }
+        }
+    }
+
+    @Test func arrivingWhereThereIsADockSheLandsClearOfIt() throws {
+        for side in [Perches.Edge.left, .right] {
+            let driver = try grounded(Simulation(state: .fresh(now: now)))
+            let dock = dockPerch(180...820)
+            driver.availablePerches = [dock]
+            driver.arriveOnNewSpace(visibleScreen: screen, fullScreen: screen, entryEdge: side, cursor: nowhere)
+            run(driver, seconds: 4) {
+                #expect(!covers(dock, driver))
+                return driver.isAirborne
+            }
+            #expect(!driver.isAirborne)
+            #expect(driver.position.y == 90)
+        }
+    }
+
+    private func perchedOnDock(_ dock: Perch, atX x: Double) throws -> BehaviourDriver {
+        let driver = try grounded(Simulation(state: .fresh(now: now)))
+        driver.availablePerches = [dock]
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: x, y: 100))
+        driver.endDrag(screen: screen)
+        run(driver, seconds: 5) { driver.behaviour != .perched }
+        try #require(driver.behaviour == .perched)
+        return driver
+    }
+
+    /// With one display above another, the lower one's Dock is out of reach.
+    @Test func aDockOnTheDisplayBelowIsNoLedge() throws {
+        let upper = CGRect(x: 0, y: 800, width: 1000, height: 800)
+        for focusing in [true, false] {
+            let sim = Simulation(state: .fresh(now: now))
+            let driver = try grounded(sim)
+            driver.moveTo(CGPoint(x: 400, y: 1100))
+            driver.availablePerches = [dockPerch(180...820)]
+            if focusing {
+                sim.markFirstLaunchDone()
+                sim.startFocus(at: now)
+                try #require(sim.isFocusing)
+                driver.beginFocus(in: upper)
+            } else {
+                driver.stay(for: 0)
+            }
+            var approached = false
+            run(driver, seconds: focusing ? 15 : 200, in: upper) {
+                approached = approached || driver.behaviour == .perchingApproach
+                return true
+            }
+            #expect(!approached, "headed for a Dock on another display, focusing: \(focusing)")
+            if focusing {
+                #expect(!driver.isAirborne)
+                #expect(driver.position.y == upper.minY)
+            }
+        }
+    }
+
+    @Test func onTheDockSheFleesAwayFromTheCursor() throws {
+        for side in [-1.0, 1.0] {
+            let driver = try perchedOnDock(dockPerch(100...900), atX: 400)
+            let startX = driver.bodyCentre.x
+            // Close enough to worry her, then she turns to look at it, then bolts.
+            let cursor = CGPoint(x: startX + side * 150, y: driver.bodyCentre.y)
+            for _ in 0..<80 { driver.tick(dt: 0.05, now: now, cursor: cursor, screen: screen) }
+            #expect((driver.bodyCentre.x - startX) * side < -40, "did not get away from the cursor")
+        }
+    }
+
+    @Test func arrivingOnADockSheKeepsClearOfTheCursor() throws {
+        for (side, cursorX) in [(Perches.Edge.left, 290.0), (.right, 710.0)] {
+            for _ in 0..<20 {
+                let driver = try grounded(Simulation(state: .fresh(now: now)))
+                driver.availablePerches = [dockPerch(240...760)]
+                let cursor = CGPoint(x: cursorX, y: 100)
+                driver.arriveOnNewSpace(visibleScreen: screen, fullScreen: screen, entryEdge: side, cursor: cursor)
+                run(driver, seconds: 4) { driver.isAirborne }
+                let centre = driver.bodyCentre
+                #expect(hypot(centre.x - cursor.x, centre.y - cursor.y) >= driver.effectivePersonalSpace)
+            }
+        }
+    }
+
+    @Test func aDockAppearingWhileSheFliesInIsWhereSheLands() throws {
+        for delay in [0.1, 0.5, 0.9] {
+            let driver = try grounded(Simulation(state: .fresh(now: now)))
+            let dock = dockPerch(180...820)
+            driver.arriveOnNewSpace(visibleScreen: screen, fullScreen: screen, entryEdge: .left, cursor: nowhere)
+            run(driver, seconds: delay)
+            driver.availablePerches = [dock]
+            // One tick may pass before she sees it; after that she must stay clear of it.
+            var lowest = Double.infinity
+            run(driver, seconds: 4) {
+                if !driver.isAirborne { lowest = min(lowest, driver.position.y) }
+                return driver.behaviour != .perched
+            }
+            #expect(driver.behaviour == .perched)
+            #expect(lowest >= 90, "touched down in front of the Dock")
+        }
+    }
+
+    @Test func aTinyDockStillHoldsHer() throws {
+        for width in [50.0, 65, 100, 140] {
+            let driver = try grounded(Simulation(state: .fresh(now: now)))
+            // Too low for a pause in mid-air, so she has to come down.
+            driver.moveTo(CGPoint(x: 100, y: 100))
+            driver.stay(for: 0)
+            driver.availablePerches = [dockPerch((500 - width / 2)...(500 + width / 2), height: 30)]
+            run(driver, seconds: 10) { driver.behaviour != .perched }
+            #expect(driver.behaviour == .perched, "never landed on a Dock \(width) wide")
+        }
+    }
+
+    @Test func aHiddenDocksHeightFollowsItsIcons() throws {
+        // Recorded: 64 pt icons, a bar 90 pt high, and this fraction.
+        let tile = try #require(DockGeometry.tileSize(fraction: 0.42857143))
+        #expect(abs(tile - 64) < 0.01)
+        #expect(DockGeometry.barHeight(lastSeen: (90, 64), tile: tile) == 90)
+        #expect(DockGeometry.barHeight(lastSeen: (90, 64), tile: 128) == 180)
+        #expect(DockGeometry.barHeight(lastSeen: (90, 64), tile: 32) == 45)
+        #expect(DockGeometry.barHeight(lastSeen: (72, 48), tile: nil) == 72)
+        #expect(DockGeometry.tileSize(fraction: .nan) == nil)
+    }
+
+    private var ledges: [Perch] {
+        [dockPerch(180...820), Perch(id: 7, frame: CGRect(x: 200, y: 200, width: 600, height: 300))]
+    }
+
+    private func perched(on ledge: Perch, hunger: Double = 100, focusing: Bool = false) throws -> BehaviourDriver {
+        var state = SavedState.fresh(now: now)
+        state.needs.hunger = hunger
+        let sim = Simulation(state: state)
+        let driver = try grounded(sim)
+        driver.availablePerches = [ledge]
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 400, y: ledge.frame.maxY + 10))
+        driver.endDrag(screen: screen)
+        run(driver, seconds: 5) { driver.behaviour != .perched }
+        try #require(driver.behaviour == .perched)
+        if focusing {
+            sim.markFirstLaunchDone()
+            sim.startFocus(at: now)
+            try #require(sim.isFocusing)
+            driver.beginFocus(in: screen)
+        }
+        return driver
+    }
+
+    @Test func onALedgeSheStrollsAndHopsWithoutLeavingIt() throws {
+        for ledge in ledges {
+            var strolled = false, hopped = false
+            for _ in 0..<60 where !(strolled && hopped) {
+                let driver = try perched(on: ledge)
+                var last = driver.position.x
+                run(driver, seconds: 40) {
+                    guard driver.behaviour == .perched else { return false }
+                    if !ledge.supportsFoot(driver.bodyCentre.x, allowFullTopEdge: true)
+                        || abs(driver.position.y - ledge.frame.maxY) > 2.5 {
+                        Issue.record("off the ledge at \(driver.position)")
+                        return false
+                    }
+                    let step = abs(driver.position.x - last)
+                    last = driver.position.x
+                    // A stroll's pace, which no trip to a corner has.
+                    if step > 0.5, step < 2.0, driver.frame.name.hasPrefix("walk") {
+                        if driver.isHopping { hopped = true } else { strolled = true }
+                    }
+                    return true
+                }
+            }
+            #expect(strolled)
+            #expect(hopped)
+        }
+    }
+
+    @Test func hungryCocoLooksForCrumbsOnALedgeToo() throws {
+        for ledge in ledges {
+            for (hunger, expected) in [(25.0, true), (100.0, false)] {
+                var pecked = false
+                for _ in 0..<(expected ? 100 : 10) where !pecked {
+                    let driver = try perched(on: ledge, hunger: hunger)
+                    run(driver, seconds: 40) {
+                        pecked = pecked || (driver.behaviour == .perched && driver.frame.name.hasPrefix("peck_"))
+                        return !pecked && driver.behaviour == .perched
+                    }
+                }
+                #expect(pecked == expected, "hunger \(hunger)")
+            }
+        }
+    }
+
+    @Test func startledOnALedgeSheSometimesRunsAlongItAndSometimesFlies() throws {
+        for ledge in ledges {
+            var ran = 0, flew = 0
+            for _ in 0..<60 {
+                let driver = try perched(on: ledge)
+                let startX = driver.bodyCentre.x
+                let cursor = CGPoint(x: startX - 150, y: driver.bodyCentre.y)
+                for _ in 0..<160 where !driver.isAirborne && driver.bodyCentre.x < startX + 100 {
+                    driver.tick(dt: 0.05, now: now, cursor: cursor, screen: screen)
+                }
+                if driver.isAirborne { flew += 1 } else {
+                    ran += 1
+                    #expect(driver.bodyCentre.x >= startX + 100, "neither ran nor flew")
+                }
+            }
+            #expect(ran > 5 && flew > 5, "ran \(ran), flew \(flew)")
+        }
+    }
+
+    @Test func aWindowAcrossHerWayStopsHerStrollWithoutAFall() throws {
+        let frame = CGRect(x: 200, y: 200, width: 600, height: 300)
+        var met = 0
+        for _ in 0..<150 where met < 5 {
+            let driver = try perched(on: Perch(id: 7, frame: frame))
+            var last = driver.position.x
+            var strolling = false
+            run(driver, seconds: 30) {
+                let step = driver.position.x - last
+                last = driver.position.x
+                strolling = driver.behaviour == .perched && step > 0.5 && step < 2.0
+                return !strolling && driver.behaviour == .perched
+            }
+            guard strolling, driver.bodyCentre.x < 680 else { continue }
+            met += 1
+            let clear = 200.0...Double(driver.bodyCentre.x + 40)
+            driver.availablePerches = [Perch(id: 7, frame: frame, exposedTopSpans: [clear],
+                                             unoccludedTopSpans: [clear])]
+            run(driver, seconds: 6) { driver.behaviour == .perched }
+            #expect(driver.behaviour != .falling)
+        }
+        #expect(met == 5)
+    }
+
+    @Test func inFocusSheStaysPutOnHerLedge() throws {
+        for ledge in ledges {
+            let driver = try perched(on: ledge, hunger: 25, focusing: true)
+            let spot = driver.position
+            run(driver, seconds: 300) { driver.position == spot }
+            #expect(driver.position == spot)
+        }
+    }
+
+    /// Ticket 13: that a sad Coco moves less is what reads from across the room.
+    @Test func sadCocoChangesPlaceLessOften() throws {
+        func moves(affection: Double) throws -> Int {
+            var total = 0
+            for _ in 0..<3 {
+                var state = SavedState.fresh(now: now)
+                state.needs.affection = affection
+                let driver = try grounded(Simulation(state: state))
+                driver.availablePerches = [dockPerch(180...820)]
+                driver.moveTo(CGPoint(x: 300, y: 300))
+                var wasAirborne = true
+                run(driver, seconds: 1800) {
+                    if driver.isAirborne, !wasAirborne { total += 1 }
+                    wasAirborne = driver.isAirborne
+                    return true
+                }
+            }
+            return total
+        }
+        let sad = try moves(affection: 5), happy = try moves(affection: 95)
+        #expect(Double(sad) < Double(happy) * 0.8, "sad \(sad), happy \(happy)")
+    }
+
+    @Test func theDockIsReadOnlyWhileItShows() {
+        let screens = [(frame: CGRect(x: 0, y: 0, width: 1512, height: 993),
+                        visible: CGRect(x: 0, y: 90, width: 1512, height: 858))]
+        func window(_ layer: Int) -> [String: Any] {
+            [kCGWindowOwnerName as String: "Dock", kCGWindowLayer as String: layer,
+             kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 1512, "Height": 993]]
+        }
+        func read(_ windows: [[String: Any]], _ rect: CGRect?) -> DockGeometry.Reading {
+            DockGeometry.interpret(windows: windows, reported: rect, primaryHeight: 993,
+                                   screens: screens, lastHeight: 90)
+        }
+        // All of these were recorded from a real Dock.
+        let bar = CGRect(x: 120, y: 903, width: 1271, height: 90)
+        let shown = DockGeometry.Reading.shown(CGRect(x: 120, y: 0, width: 1271, height: 89))
+        #expect(read([window(20)], bar) == shown)
+        #expect(read([], bar) == .hidden, "a full-screen Space still reports the bar")
+        #expect(read([window(27)], bar) == .unchanged, "Mission Control")
+        #expect(read([window(20)], CGRect(x: 120, y: 993, width: 1271, height: 0)) == shown,
+                "an auto-hiding Dock reports no height even while it shows")
+        // On the side it is not a ledge, and without the private call the whole strip is.
+        #expect(read([window(20)], CGRect(x: 0, y: 200, width: 90, height: 600)) == .hidden)
+        #expect(read([window(20)], nil) == .shown(CGRect(x: 0, y: 0, width: 1512, height: 90)))
     }
 }

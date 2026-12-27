@@ -1,6 +1,6 @@
 import AppKit
 
-/// A desktop surface (typically a normal application window's top border) Coco can perch on.
+/// A desktop surface Coco can perch on: a normal application window's top border, or the Dock's.
 struct Perch: Equatable, Sendable {
     let id: UInt32
     let ownerPID: pid_t
@@ -14,8 +14,8 @@ struct Perch: Equatable, Sendable {
     /// minus higher z-order occluding windows, without the landing-only traffic-light/corner
     /// insets). Used to verify continuous walking paths and corner reach when nibbling corners.
     let unoccludedTopSpans: [ClosedRange<Double>]
-    /// True for normal regular-application windows (`layer == 0`); false for system surfaces
-    /// such as the Dock (which may still serve as a sleep fallback, never awake perching).
+    /// True for normal regular-application windows (`layer == 0`); false for the Dock, which
+    /// she stands on like a window but must never be in front of.
     let isApplicationWindow: Bool
 
     init(id: UInt32,
@@ -91,7 +91,7 @@ enum Perches {
         "AutoFill",
     ]
 
-    /// Snapshot of currently visible on-screen perches in front-to-back z-order across all displays.
+    /// Snapshot of the application windows (the Dock is `DockGeometry`'s) in front-to-back z-order across all displays.
     @MainActor
     static func visible() -> [Perch] {
         let screens = NSScreen.screens
@@ -170,18 +170,6 @@ enum Perches {
                    isRegularVisibleApp(pid: pid) {
                     occluders.append(appKitRect)
                 }
-            }
-
-            // Preserve a real Dock bar strip (not the full-screen Dock container) as sleep fallback.
-            if owner == "Dock", layer == 20, appKitRect.width >= 100, appKitRect.height >= 30,
-               let display = screenGeometries.first(where: { $0.frame.intersects(appKitRect) }),
-               appKitRect.height < display.frame.height * 0.25 {
-                result.append(Perch(id: id,
-                                    frame: appKitRect,
-                                    ownerPID: pid,
-                                    exposedTopSpans: [Double(appKitRect.minX)...Double(appKitRect.maxX)],
-                                    isApplicationWindow: false))
-                continue
             }
 
             // Awake window perches: normal layer, opaque, regular non-hidden app, reasonable size.
@@ -286,6 +274,9 @@ enum Perches {
     /// horizontally (both edges shifted by > 4 pt) invalidates the perch so Coco slips off
     /// immediately rather than sliding along a moving titlebar, whereas resizing a single
     /// distant edge leaves her peacefully perched (unless `pinnedEdge` pins that edge).
+    ///
+    /// The Dock is exempt from both: it is centred, so every application opened or closed
+    /// moves both its ends, and she only minds losing what is under her feet.
     static func validate(perchID: UInt32,
                          footX: Double,
                          expectedTopY: Double,
@@ -298,7 +289,7 @@ enum Perches {
               abs(current.frame.maxY - expectedTopY) <= 2.5
         else { return nil }
         let edgeTolerance = 4.0
-        if let minX = expectedMinX, let maxX = expectedMaxX {
+        if current.isApplicationWindow, let minX = expectedMinX, let maxX = expectedMaxX {
             let leftMoved = abs(Double(current.frame.minX) - minX) > edgeTolerance
             let rightMoved = abs(Double(current.frame.maxX) - maxX) > edgeTolerance
             if leftMoved && rightMoved { return nil }
@@ -329,9 +320,14 @@ final class WindowObserver {
 
     private static let idleRefreshInterval = 3.5
     private static let activePerchRefreshInterval = 0.15
+    /// The Dock can grow over her wherever she stands, so it is watched even while idle.
+    private static let dockRefreshInterval = 0.25
 
-    private var cached: [Perch] = []
+    private var windows: [Perch] = []
+    private var dock: Perch?
+    private var cached: [Perch] { windows + (dock.map { [$0] } ?? []) }
     private var lastRefresh: Date = .distantPast
+    private var lastDockRefresh: Date = .distantPast
     private var invalidated = true
     private nonisolated(unsafe) var workspaceTokens: [NSObjectProtocol] = []
     private nonisolated(unsafe) var defaultTokens: [NSObjectProtocol] = []
@@ -393,8 +389,16 @@ final class WindowObserver {
         let interval = mode == .activePerch
             ? Self.activePerchRefreshInterval
             : Self.idleRefreshInterval
+        if invalidated || now.timeIntervalSince(lastDockRefresh) >= min(interval, Self.dockRefreshInterval) {
+            switch DockGeometry.read() {
+            case .unchanged:      break
+            case .hidden:         dock = nil
+            case .shown(let bar): dock = DockGeometry.perch(for: bar)
+            }
+            lastDockRefresh = now
+        }
         if invalidated || now.timeIntervalSince(lastRefresh) >= interval {
-            cached = Perches.visible()
+            windows = Perches.visible()
             lastRefresh = now
             invalidated = false
         }

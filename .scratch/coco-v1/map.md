@@ -64,6 +64,7 @@ Coco v1 installed and running on the recipient's M3 MacBook (macOS 15 Sequoia), 
 - [Interactive Feed and Play](issues/12-interactive-actions.md): generated food and edge-on hoop sprites follow the cursor; full Coco refuses Feed visibly, hungry Coco approaches, and Play counts complete crossings of a hoop perpendicular to the screen. Visual acceptance is pending in the installation rehearsal.
 - [Sleeping somewhere, and startling awake](issues/14-sleep-perching.md): fly to a window or Dock edge when eligible, otherwise the screen floor; use a side-on closed-eye pose and startle when the support changes. Geometry remains best-effort pending target-machine rehearsal.
 - [Balancing pass: how the numbers actually feel](issues/15-balancing-pass.md): sleep is now measured in minutes rather than hours, a shut lid rests her instead of tiring her, and Coco is deliberately far needier than charted — Hunger 5 h fed a segment at a time, Affection 3 h and frozen while she is off screen. The reunion greeting, designed in [04](issues/04-domain-model.md) and never wired to anything, exists at last.
+- [The bottom of the screen, and the Dock](issues/16-dock-and-floor.md): her floor is the real screen edge, or the top of the Dock when there is one, never both; the bar comes from the private `CoreDockGetRect`. About 60% of her time standing on something, 40% in the air.
 
 ## Not yet specified
 
