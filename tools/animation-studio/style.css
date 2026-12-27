@@ -101,6 +101,7 @@ code {
 }
 
 .btn {
+  text-decoration: none;
   padding: 6px 10px;
   font-weight: 500;
   display: inline-flex;

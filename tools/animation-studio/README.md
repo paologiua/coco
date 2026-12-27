@@ -31,6 +31,12 @@ Il server si avvia su **`http://127.0.0.1:8765/`** (puoi cambiare porta con `--p
 
 ---
 
+## Eye Studio (`/eyes.html`)
+
+Mostra l'occhio di tutti gli sprite raggruppato per forma, e permette di ritoccarlo pixel per pixel, copiarlo da uno sprite all'altro e applicarlo a più sprite insieme. La bozza resta nel browser; gli sprite in `Assets/Sprites/` non vengono mai modificati. **Esporta ritoccati** scarica uno ZIP con i PNG da copiare in `Assets/Sprites/`.
+
+---
+
 ## Come usare lo Studio
 
 ### 1. Revisione delle animazioni (pannello sinistro e centrale)

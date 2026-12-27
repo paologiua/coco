@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coco Eye Studio</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="eyes.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand"><span class="brand-dot"></span><h1>Coco Eye Studio</h1></div>
+      <span id="summary" class="pill pill-muted">Carico gli sprite…</span>
+      <span id="changed" class="pill pill-muted">Nessun ritocco</span>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn" href="index.html">Animazioni e cappelli</a>
+      <button id="exportOne" class="btn">Esporta questo PNG</button>
+      <button id="exportAll" class="btn btn-primary">Esporta ritoccati (ZIP)</button>
+    </div>
+  </header>
+
+  <main class="eyes">
+    <section class="gallery-pane">
+      <div class="gallery-bar">
+        <label>Raggruppa per
+          <select id="groupBy">
+            <option value="shape">forma dell'occhio</option>
+            <option value="family">animazione</option>
+          </select>
+        </label>
+        <span id="selectionText" class="hint">⌘-clic per selezionare più occhi</span>
+        <button id="clearSelection" class="btn">Deseleziona</button>
+      </div>
+      <div id="gallery"></div>
+    </section>
+
+    <section class="editor-pane">
+      <div class="editor-head">
+        <h2 id="frameName">–</h2>
+        <span id="frameInfo" class="hint"></span>
+      </div>
+
+      <canvas id="editor" width="560" height="448" aria-label="Editor dell'occhio"></canvas>
+
+      <div class="row">
+        <button class="btn tool" data-tool="pencil">Matita <kbd>B</kbd></button>
+        <button class="btn tool" data-tool="picker">Contagocce <kbd>I</kbd></button>
+        <button class="btn tool" data-tool="restore">Ripristina pixel <kbd>E</kbd></button>
+        <label>Punta
+          <select id="brush"><option value="1">1 px</option><option value="2">2 px</option></select>
+        </label>
+        <label><input id="grid" type="checkbox" checked /> Griglia</label>
+      </div>
+      <div class="row">
+        <span id="swatches"></span>
+        <input id="color" type="color" value="#0a0a0a" aria-label="Colore" />
+        <button id="undo" class="btn">Annulla</button>
+        <button id="redo" class="btn">Ripeti</button>
+        <button id="reset" class="btn">Torna all'originale</button>
+      </div>
+      <div class="row">
+        <span class="hint">Sposta occhio</span>
+        <button class="btn" data-nudge="-1,0" aria-label="Sinistra">←</button>
+        <button class="btn" data-nudge="1,0" aria-label="Destra">→</button>
+        <button class="btn" data-nudge="0,-1" aria-label="Su">↑</button>
+        <button class="btn" data-nudge="0,1" aria-label="Giù">↓</button>
+        <button id="copy" class="btn">Copia occhio</button>
+        <button id="paste" class="btn" disabled>Incolla qui</button>
+        <button id="apply" class="btn btn-accent" disabled>Applica ai selezionati</button>
+      </div>
+
+      <div class="previews">
+        <figure><canvas id="before" width="208" height="168"></canvas><figcaption>Originale</figcaption></figure>
+        <figure><canvas id="after" width="208" height="168"></canvas><figcaption>Ritoccato</figcaption></figure>
+        <figure><canvas id="motion" width="208" height="168"></canvas><figcaption id="motionText">In movimento</figcaption></figure>
+      </div>
+    </section>
+  </main>
+  <div id="note" role="status"></div>
+  <script type="module" src="eyes.js"></script>
+</body>
+</html>
