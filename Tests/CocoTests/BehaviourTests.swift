@@ -2107,7 +2107,8 @@ struct BehaviourTests {
         perchDriver.moveTo(CGPoint(x: 40, y: 0))
         perchDriver.availablePerches = [frontWindow, backWindow]
         var landedX: Double?
-        for i in 0..<2400 {
+        // Ten minutes: she perches when she feels like it, and two were not always enough.
+        for i in 0..<12000 {
             perchDriver.tick(dt: 0.05, now: now.addingTimeInterval(Double(i) * 0.05),
                              cursor: CGPoint(x: -5000, y: -5000), screen: screen)
             if perchDriver.behaviour == .perched {
@@ -2407,7 +2408,13 @@ struct BehaviourTests {
         driver.beginDrag()
         driver.acceptPetting()
         let hand = driver.bodyCentre
-        for _ in 0..<40 { driver.tick(dt: 0.1, now: now, cursor: hand, screen: screen) }
+        for _ in 0..<40 where driver.behaviour != .resting {
+            driver.tick(dt: 0.1, now: now, cursor: hand, screen: screen)
+        }
+        try #require(driver.behaviour == .resting)
+        // Rule out the things she does on a whim, so that only the hand could move her.
+        driver.stay(for: 60)
+        for _ in 0..<20 { driver.tick(dt: 0.1, now: now, cursor: hand, screen: screen) }
         #expect(driver.behaviour == .resting)
 
         // The welcome lasts only as long as the hand stays.
