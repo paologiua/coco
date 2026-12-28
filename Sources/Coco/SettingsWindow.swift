@@ -1,6 +1,15 @@
 import AppKit
 import ServiceManagement
 
+/// When an update has cost Coco her login item, and when the human has taken it away.
+enum LoginItem {
+    static func shouldRegisterAgain(wanted: Bool, isNewVersion: Bool,
+                                    status: SMAppService.Status) -> Bool {
+        // `.requiresApproval` is the human's switch in System Settings, turned off.
+        wanted && isNewVersion && status != .enabled && status != .requiresApproval
+    }
+}
+
 /// Coco's settings.
 ///
 /// A window, not a panel. Her own window is a non-activating `NSPanel` that can never
@@ -37,7 +46,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Called when the user clicks "Check for Updates…".
     var onCheckForUpdates: (() -> Void)?
 
-    func show(month: Int?, day: Int?, launchAtLogin: Bool, scale: Int,
+    func show(month: Int?, day: Int?, scale: Int,
               resetOnNextLaunch: Bool, updateMode: UpdateMode,
               focusDurationMinutes: Int,
               spaceSwitchBehavior: SpaceSwitchBehavior,
@@ -51,7 +60,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         spaceSwitchPopup.selectItem(at: SpaceSwitchBehavior.allCases.firstIndex(of: spaceSwitchBehavior) ?? 0)
         musicCheck.state = dancesToMusic ? .on : .off
         callsCheck.state = quietDuringCalls ? .on : .off
-        loginCheck.state = launchAtLogin ? .on : .off
+        showLoginStatus()
         updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
         versionLabel.stringValue = "Version \(version)"
         resetCheck.state = resetOnNextLaunch ? .on : .off
@@ -110,7 +119,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         callsCheck.action = #selector(changed)
 
         loginCheck.target = self
-        loginCheck.action = #selector(changed)
+        loginCheck.action = #selector(loginChanged)
 
         updateModePopup.addItems(withTitles: [
             "Automatic",
@@ -227,8 +236,23 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         onCheckForUpdates?()
     }
 
-    @objc private func changed() {
+    /// Only the box itself registers or unregisters her: any other setting leaves alone what
+    /// the human may have chosen in System Settings.
+    @objc private func loginChanged() {
         applyLaunchAtLogin(loginCheck.state == .on)
+        showLoginStatus()
+        changed()
+    }
+
+    /// The box says what macOS will do, not what was last asked of it.
+    private func showLoginStatus() {
+        loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    /// The human may be back from System Settings.
+    func windowDidBecomeKey(_ notification: Notification) { showLoginStatus() }
+
+    @objc private func changed() {
         let month = monthPopup.indexOfSelectedItem
         let isSet = month > 0 && dayPopup.indexOfSelectedItem >= 0
         let modeIndex = max(0, min(updateModePopup.indexOfSelectedItem, UpdateMode.allCases.count - 1))
@@ -254,10 +278,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Verified to work with an ad-hoc signature — the API requires a valid signature,
     /// and ad-hoc is one; only LaunchDaemons additionally require notarization.
     private func applyLaunchAtLogin(_ enabled: Bool) {
+        if enabled, SMAppService.mainApp.status == .requiresApproval {
+            askForApproval()
+            return
+        }
         do {
             if enabled {
                 guard SMAppService.mainApp.status != .enabled else { return }
                 try SMAppService.mainApp.register()
+                if SMAppService.mainApp.status == .requiresApproval { askForApproval() }
             } else {
                 guard SMAppService.mainApp.status == .enabled else { return }
                 try SMAppService.mainApp.unregister()
@@ -265,11 +294,24 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         } catch {
             // Never fail silently here: the whole point of the gift is that she comes
             // back after a restart, and a quiet failure is discovered months later.
-            loginCheck.state = enabled ? .off : .on
+            if enabled, SMAppService.mainApp.status == .requiresApproval {
+                askForApproval()
+                return
+            }
             let alert = NSAlert()
             alert.messageText = "Coco could not change the login setting"
             alert.informativeText = "\(error.localizedDescription)\n\nThis usually means Coco is not in the Applications folder. Move her there and try again."
             alert.runModal()
         }
+    }
+
+    /// Turned off in System Settings, she can only be turned on again there.
+    private func askForApproval() {
+        let alert = NSAlert()
+        alert.messageText = "Coco is turned off in System Settings"
+        alert.informativeText = "To let her start when you log in, turn her on under General > Login Items."
+        alert.addButton(withTitle: "Open Login Items")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
     }
 }

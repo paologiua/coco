@@ -87,7 +87,8 @@ awake or asleep, she flies off.
 Files Coco looks after: the human drops them on her, she carries them in her beak wherever she goes,
 and they are dragged back out of it. The Packet is only a **reference**. While she
 has them the originals are never copied, moved, opened or deleted, and are still found after being renamed or moved. There is
-one Packet; more files dropped on her go into the same one. It survives a restart.
+one Packet; more files dropped on her go into the same one. It survives a restart, and a disk that is
+not connected: she forgets files by herself only once they are really gone.
 
 Taking a file back is like dragging it from a Finder window: on the same disk it is moved. From
 Downloads, Desktop and Documents this needs macOS's permission for the folder, asked when the file is

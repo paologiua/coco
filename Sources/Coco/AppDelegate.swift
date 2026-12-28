@@ -145,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         windowObserver.start()
         spaceTracker.prime()
-        refreshLaunchAtLoginAfterUpdateIfNeeded()
+        syncLaunchAtLogin()
         configureUpdateSchedule()
 
         if !hasHatched { pauseReasons.insert(.unhatched) }
@@ -951,8 +951,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() {
         interaction.finish()
         settings.show(month: sim.state.birthdayMonth, day: sim.state.birthdayDay,
-                      launchAtLogin: sim.state.launchAtLogin
-                          || SMAppService.mainApp.status == .enabled,
                       scale: scale,
                       resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false,
                       updateMode: sim.state.effectiveUpdateMode,
@@ -1006,12 +1004,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Updates
 
     /// Ad-hoc signed updates change the app's cdhash, which can invalidate a prior
-    /// SMAppService registration. Re-register silently if the human enabled launch at login.
-    private func refreshLaunchAtLoginAfterUpdateIfNeeded() {
-        guard sim.state.launchAtLogin,
-              Bundle.main.bundleURL.pathExtension == "app",
-              SMAppService.mainApp.status != .enabled else { return }
-        try? SMAppService.mainApp.register()
+    /// SMAppService registration. Re-register silently then, and only then: at any other
+    /// launch a missing registration is the human's own choice in System Settings.
+    private func syncLaunchAtLogin() {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let version = updater.currentVersion.description
+        if LoginItem.shouldRegisterAgain(wanted: sim.state.launchAtLogin,
+                                         isNewVersion: sim.state.loginItemVersion != version,
+                                         status: SMAppService.mainApp.status) {
+            // If it fails, nothing is noted and the next launch tries again.
+            do { try SMAppService.mainApp.register() } catch { return }
+        }
+        sim.noteLoginItem(isOn: SMAppService.mainApp.status == .enabled, version: version)
+        store.save(sim.state)
     }
 
     private func configureUpdateSchedule() {
@@ -1485,12 +1490,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         particles.stagger(.note, count: 2, at: emissionPoint)
     }
 
-    /// The files that are still there. If none is, she has nothing to give and says so.
+    /// The files that are still there. If none is, she has nothing to give and says so. She keeps
+    /// the packet while any of them may only be on a disk that is not connected.
     private func locatePacket() -> [Packet.Found] {
         let files = sim.packet?.find() ?? []
-        if files.isEmpty, sim.packet != nil {
+        if files.isEmpty, let packet = sim.packet {
             particles.stagger(.refused, count: 2, at: emissionPoint)
-            setPacket(nil)
+            if packet.isGone { setPacket(nil) }
         }
         return files
     }

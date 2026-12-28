@@ -111,6 +111,10 @@ struct SavedState: Codable {
     /// The files she is looking after, if any. Optional for backwards compatibility.
     var packet: Packet? = nil
 
+    /// The version of Coco that last checked her login item with macOS. Optional for
+    /// backwards compatibility.
+    var loginItemVersion: String? = nil
+
     static let defaultFocusDurationMinutes = 25
     static let focusDurationPresets = [5, 10, 15, 20, 25, 30, 45, 50, 60]
 
@@ -158,6 +162,7 @@ extension SavedState {
     func startedOver(now: Date = Date()) -> SavedState {
         var state = SavedState.fresh(now: now)
         state.launchAtLogin = launchAtLogin
+        state.loginItemVersion = loginItemVersion
         return state
     }
 }

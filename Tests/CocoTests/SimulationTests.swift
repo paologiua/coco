@@ -1,3 +1,4 @@
+import ServiceManagement
 import Testing
 import Foundation
 @testable import Coco
@@ -488,12 +489,26 @@ struct SimulationTests {
         used.firstLaunchDone = true
         used.needs.hunger = 3
         used.launchAtLogin = true
+        used.loginItemVersion = "1.2.0"
         used.resetOnNextLaunch = true
         let state = used.startedOver(now: epoch)
         #expect(state.launchAtLogin)
+        #expect(state.loginItemVersion == "1.2.0")
         #expect(!state.firstLaunchDone)
         #expect(state.needs == .full)
         #expect(state.resetOnNextLaunch == nil)
+    }
+
+    @Test func onlyAnUpdateRegistersTheLoginItemAgain() {
+        func again(_ wanted: Bool, _ isNew: Bool, _ status: SMAppService.Status) -> Bool {
+            LoginItem.shouldRegisterAgain(wanted: wanted, isNewVersion: isNew, status: status)
+        }
+        #expect(again(true, true, .notRegistered))
+        #expect(again(true, true, .notFound))
+        #expect(!again(true, false, .notRegistered), "removed in System Settings")
+        #expect(!again(true, true, .requiresApproval), "turned off in System Settings")
+        #expect(!again(true, true, .enabled))
+        #expect(!again(false, true, .notRegistered))
     }
 
     @Test func everyUnreadableStateFileIsKept() throws {

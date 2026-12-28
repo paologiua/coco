@@ -35,6 +35,25 @@ import Testing
         #expect(packet.locate().isEmpty)
     }
 
+    @Test func onlyADeletedFileIsGoneNotOneOnAnAbsentDisk() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = try file("a.txt", in: folder)
+        let deleted = try #require(Packet(files: [a]))
+        #expect(!deleted.isGone)
+        try FileManager.default.removeItem(at: a)
+        #expect(deleted.isGone)
+
+        func saved(_ item: [String: Any]) throws -> Packet {
+            let json = try JSONSerialization.data(withJSONObject: ["items": [item]])
+            return try JSONDecoder().decode(Packet.self, from: json)
+        }
+        let absent = "/Volumes/coco-\(UUID().uuidString)/a.txt"
+        #expect(try !saved(["path": absent]).isGone)
+        #expect(try !saved(["path": absent, "identity": ["volume": UUID().uuidString, "number": 5]]).isGone)
+        #expect(try saved(["path": a.path]).isGone)
+    }
+
     @Test func filesArePassedOnOnlyFromFoldersSheMayRead() throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }

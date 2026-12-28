@@ -440,6 +440,10 @@ final class Simulation {
     }
 
     func setLaunchAtLogin(_ on: Bool) { state.launchAtLogin = on }
+    func noteLoginItem(isOn: Bool, version: String) {
+        state.launchAtLogin = isOn
+        state.loginItemVersion = version
+    }
     func setScale(_ scale: Int) { state.scale = scale }
     func setHidden(_ hidden: Bool) {
         state.hidden = hidden

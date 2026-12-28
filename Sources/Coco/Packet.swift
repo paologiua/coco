@@ -70,6 +70,39 @@ struct Packet: Codable, Equatable, Sendable {
                 == URL(fileURLWithPath: new.path).resolvingSymlinksInPath().path
         }
 
+        /// Whether the file is really gone, rather than on a disk that is not connected now.
+        var isGone: Bool {
+            var info = stat()
+            guard locate() == nil, lstat(path, &info) != 0,
+                  // Any other error is a disk or a server that does not answer.
+                  errno == ENOENT || errno == ENOTDIR else { return false }
+            return isVolumeMounted
+        }
+
+        private var isVolumeMounted: Bool {
+            let mounted = FileManager.default.mountedVolumeURLs(
+                includingResourceValuesForKeys: [.volumeUUIDStringKey]) ?? []
+            // By its UUID where there is one: another disk may have taken the name.
+            if let identity {
+                return mounted.contains {
+                    (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == identity.volume
+                }
+            }
+            let known = bookmark.flatMap {
+                URL.resourceValues(forKeys: [.volumeURLKey], fromBookmarkData: $0)?.volume
+            }
+            let parts = (path as NSString).pathComponents
+            let volume: String
+            if let known {
+                volume = known.standardizedFileURL.path
+            } else if parts.count > 2, parts[1] == "Volumes" {
+                volume = "/Volumes/" + parts[2]
+            } else {
+                volume = "/"
+            }
+            return mounted.contains { $0.standardizedFileURL.path == volume }
+        }
+
         private func resolve() -> URL? {
             var stale = false
             if let bookmark,
@@ -118,6 +151,9 @@ struct Packet: Codable, Equatable, Sendable {
     }
 
     func locate() -> [URL] { find().map(\.url) }
+
+    /// No file in it can ever be handed over again.
+    var isGone: Bool { items.allSatisfy(\.isGone) }
 }
 
 /// How the packet looks, and where it hangs from her beak.
