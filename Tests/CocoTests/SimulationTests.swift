@@ -724,4 +724,42 @@ struct SimulationTests {
         store.save(reloaded.state)
         #expect(store.load().effectiveSpaceSwitchBehavior == .stayFixed)
     }
+
+    @Test func aSignalIsBelievedOnlyOnceItHasLasted() {
+        var signal = Sustained(onAfter: 3, offAfter: 2)
+        for t in 0..<3 { signal.update(true, at: Double(t)) }
+        #expect(!signal.isOn)
+        signal.update(false, at: 3)                  // a notification sound, over
+        for t in 4..<7 { signal.update(true, at: Double(t)) }
+        #expect(!signal.isOn)
+        signal.update(true, at: 7)
+        #expect(signal.isOn)
+        signal.update(false, at: 8)
+        #expect(signal.isOn)
+        signal.update(false, at: 10)
+        #expect(!signal.isOn)
+
+        var prompt = Sustained(onAfter: 0, offAfter: 0)
+        prompt.update(true, at: 0)
+        #expect(prompt.isOn)
+        prompt.update(false, at: 1)
+        #expect(!prompt.isOn)
+    }
+
+    @Test func musicAndCallReactionsAreOnUntilTurnedOff() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("coco-calls-\(UUID().uuidString)")
+        let store = Store(directory: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = hatched()
+        #expect(s.state.effectiveQuietDuringCalls)
+        #expect(s.state.effectiveDancesToMusic)
+        s.setDancesToMusic(false)
+        store.save(s.state)
+        #expect(!store.load().effectiveDancesToMusic)
+        #expect(store.load().effectiveQuietDuringCalls)
+        s.setQuietDuringCalls(false)
+        store.save(s.state)
+        #expect(!store.load().effectiveQuietDuringCalls)
+    }
 }

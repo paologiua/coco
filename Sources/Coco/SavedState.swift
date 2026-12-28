@@ -96,6 +96,18 @@ struct SavedState: Codable {
         spaceSwitchBehavior ?? .stayFixed
     }
 
+    /// Whether she dances to what is playing on the Mac. Optional for backwards
+    /// compatibility, defaulting to on.
+    var dancesToMusic: Bool? = nil
+
+    var effectiveDancesToMusic: Bool { dancesToMusic ?? true }
+
+    /// Whether she keeps still and quiet while a camera is on. Optional for backwards
+    /// compatibility, defaulting to on.
+    var quietDuringCalls: Bool? = nil
+
+    var effectiveQuietDuringCalls: Bool { quietDuringCalls ?? true }
+
     /// The files she is looking after, if any. Optional for backwards compatibility.
     var packet: Packet? = nil
 

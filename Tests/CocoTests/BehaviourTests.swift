@@ -3048,4 +3048,104 @@ struct BehaviourTests {
         #expect(read([window(20)], CGRect(x: 0, y: 200, width: 90, height: 600)) == .hidden)
         #expect(read([window(20)], nil) == .shown(CGRect(x: 0, y: 0, width: 1512, height: 90)))
     }
+
+    // MARK: - Music and Calls
+
+    private var ledge: Perch { Perch(id: 21, frame: CGRect(x: 160, y: 200, width: 580, height: 250)) }
+
+    private func isDancing(_ driver: BehaviourDriver) -> Bool {
+        driver.frame.name.hasPrefix("headbob_")
+    }
+
+    @Test func sheDancesInBoutsWhileMusicPlaysAndStopsWithIt() throws {
+        for onLedge in [true, false] {
+            let driver = onLedge
+                ? try perched(on: ledge)
+                : try grounded(Simulation(state: .fresh(now: now)))
+            var notes = 0
+            driver.onDance = { notes += 1 }
+            driver.isMusicPlaying = true
+            run(driver, seconds: 30) { !isDancing(driver) }
+            #expect(isDancing(driver), "never danced, on a ledge: \(onLedge)")
+            #expect(notes > 0)
+
+            // The bout ends by itself while the music goes on, and she dances again later.
+            run(driver, seconds: 20) { isDancing(driver) }
+            #expect(!isDancing(driver), "danced without a pause")
+            let before = notes
+            run(driver, seconds: 200) { notes == before }
+            #expect(notes > before, "danced only once")
+
+            driver.isMusicPlaying = false
+            run(driver, seconds: 0.2)
+            #expect(!isDancing(driver), "still dancing in silence")
+            let after = notes
+            var moved = false
+            run(driver, seconds: 300) {
+                moved = moved || driver.isAirborne || driver.behaviour == .walking
+                return true
+            }
+            #expect(notes == after)
+            #expect(moved, "stuck where the music left her")
+        }
+    }
+
+    @Test func sheDoesNotDanceDuringFocusOrACall() throws {
+        for focusing in [true, false] {
+            let driver = try perched(on: ledge, focusing: focusing)
+            if !focusing { driver.beginCall(in: screen) }
+            var notes = 0
+            driver.onDance = { notes += 1 }
+            driver.isMusicPlaying = true
+            run(driver, seconds: 200)
+            #expect(notes == 0)
+        }
+    }
+
+    @Test func aCallKeepsHerOnHerLedgeUntilItEnds() throws {
+        let driver = try perched(on: ledge)
+        driver.beginCall(in: screen)
+        var left = false
+        run(driver, seconds: 600) {
+            left = left || driver.behaviour != .perched
+            return !left
+        }
+        #expect(!left, "she left during the call")
+        driver.endCall()
+        run(driver, seconds: 600) {
+            left = left || driver.behaviour != .perched
+            return !left
+        }
+        #expect(left, "she never went back to her own life")
+    }
+
+    @Test func aCallBringsHerDownFromTheAir() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)), withPerchLand: true)
+        driver.availablePerches = [ledge]
+        driver.beginCall(in: screen)
+        run(driver, seconds: 20)
+        #expect(driver.behaviour == .perched)
+    }
+
+    @Test func focusEndingDuringACallIsNotCelebrated() throws {
+        let sim = Simulation(state: {
+            var state = SavedState.fresh(now: now)
+            state.firstLaunchDone = true
+            return state
+        }())
+        let driver = try makeDriver(sim, withPerchLand: true, withBudgieAnims: true)
+        driver.availablePerches = [ledge]
+        sim.startFocus(at: now)
+        driver.beginFocus(in: screen)
+        run(driver, seconds: 20)
+        try #require(driver.behaviour == .perched)
+        driver.beginCall(in: screen)
+        sim.cancelFocus()
+        var celebrations = 0
+        driver.onFocusCelebration = { celebrations += 1 }
+        driver.completeFocus(in: screen)
+        run(driver, seconds: 60) { driver.behaviour == .perched }
+        #expect(driver.behaviour == .perched)
+        #expect(celebrations == 0)
+    }
 }

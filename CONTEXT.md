@@ -55,6 +55,17 @@ Nothing is running behind it either — the loop starts when she does, and her s
 
 What Coco is doing right now: resting, walking, flying, eating, playing, sleeping, being dragged, being petted, celebrating. Exactly one at a time. Behaviour is chosen by Coco (autonomously, or in response to her Needs) or forced by the human (dragging, an Action).
 
+## Music and Calls
+
+Two things the Mac does that Coco notices by herself. She only knows that a device is in use, never
+what it plays or sees, so macOS asks for no permission.
+
+- **Music** is any sound that has been playing for a few seconds. Standing still, she **dances** to it
+  in bouts, with notes, and stops as soon as it does. She does not dance when sad, drowsy or in Focus.
+  An application that also has the microphone open is a conversation, not Music. It can be turned off in Settings.
+- A **Call** is a camera being on. She behaves as in Focus, without the countdown: settled on a Perch or in a
+  corner, neither flying about nor dancing. Focus ending during a Call is not celebrated. It can be turned off in Settings.
+
 ## Ground, Perch, Dock
 
 Where Coco stops. About 60% of her time she is standing on something, and the other 40% she is in

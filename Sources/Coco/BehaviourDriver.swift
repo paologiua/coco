@@ -125,6 +125,7 @@ final class BehaviourDriver {
         case fluffing
         case stretching
         case foraging
+        case dancing
     }
 
     private struct RestingContext {
@@ -421,12 +422,24 @@ final class BehaviourDriver {
     private var pendingFluffOnLanding = false
     /// True while Coco is queued or flying into view to celebrate the end of a Focus session.
     private var pendingFocusCelebration = false
-    private var isFocusing: Bool { sim.isFocusing }
+    /// During Focus and during a video call she stays put and calm.
+    private var keepsQuiet: Bool { sim.isFocusing || isOnCall }
+    /// A camera is on. Set by `beginCall` and `endCall`.
+    private(set) var isOnCall = false
+
+    /// Something is playing on the Mac: she dances to it in bouts, whenever she is standing still.
+    var isMusicPlaying = false {
+        didSet { if isMusicPlaying, !oldValue { nextDanceAt = simTime } }
+    }
+    private var nextDanceAt: Double = 0
+    private var danceUntil: Double = 0
 
     /// Fires once when Coco notices a nearby cursor and enters `.wary`.
     var onWaryAlert: (() -> Void)?
     /// Fires when happy Coco lets out a spontaneous cheerful chirp.
     var onChirp: (() -> Void)?
+    /// Fires every couple of seconds while she dances to what is playing.
+    var onDance: (() -> Void)?
     /// Fires sporadically while awake Coco is drowsy before Deep Sleep.
     var onDrowsyZzz: (() -> Void)?
     /// Fires when Coco puffs up and shakes her feathers (spawns 2–3 floating feathers).
@@ -753,7 +766,7 @@ final class BehaviourDriver {
 
     /// High enough for a pause in mid-air, which she takes now and then on a flight of her own.
     private func canHover(in screen: NSRect) -> Bool {
-        !isFocusing && position.y >= lowestFloor(in: screen) + Self.hoverHeight
+        !keepsQuiet && position.y >= lowestFloor(in: screen) + Self.hoverHeight
     }
 
     /// Down to the ground, or the Dock, if there is nothing under her. Returns false when she
@@ -774,7 +787,7 @@ final class BehaviourDriver {
         }
         guard isBelowDock(position, in: screen) else { return false }
         nextPerchAllowedAt = max(nextPerchAllowedAt, simTime + Double.random(in: 6...14))
-        let refuge = isFocusing ? focusCornerTarget(in: screen) : airTarget(in: screen)
+        let refuge = keepsQuiet ? focusCornerTarget(in: screen) : airTarget(in: screen)
         transition(to: .flying(FlyingContext(target: refuge,
                                              startledUntil: simTime + 0.9,
                                              forFocusCelebration: false)))
@@ -863,7 +876,7 @@ final class BehaviourDriver {
             cursorIsWelcome = false
         }
         if !cursorIsWelcome, !pendingFocusCelebration {
-            if isFocusing {
+            if keepsQuiet {
                 if becomeWary(by: cursor, includePersonalSpace: true) { return }
             } else {
                 if startled(by: cursor, in: screen) { return }
@@ -1003,14 +1016,14 @@ final class BehaviourDriver {
                 drowsy: isDrowsy
             )
         }
-        if isFocusing {
+        if keepsQuiet {
             nextFocusMicroActionAt = simTime + Double.random(in: 30...65)
         }
         if sleepCtx.arrived, !sprites.stretch.isEmpty {
             playWakeStretch(perch: restoredPerch)
         } else if let perch = restoredPerch {
             transition(to: .perched(perch))
-        } else if isFocusing {
+        } else if keepsQuiet {
             settleForFocus(in: screen)
         } else {
             transitionToResting()
@@ -1108,8 +1121,9 @@ final class BehaviourDriver {
     private func tickResting(_ restCtx: RestingContext, cursor: CGPoint, screen: NSRect) {
         if !canHover(in: screen), landIfUnsupported(in: screen) { return }
         var ctx = restCtx
-        if ctx.microAction != nil {
-            if animator.isFinished {
+        if ctx.microAction == .dancing, keepDancing() { return }
+        if let action = ctx.microAction {
+            if animator.isFinished || action == .dancing {
                 ctx.microAction = nil
                 ctx.restUntil = simTime + Double.random(in: 2.5...5.5)
                 ctx.mood = sim.mood
@@ -1126,7 +1140,7 @@ final class BehaviourDriver {
             playRestingClip()
         }
         tickDrowsyZzz()
-        if isFocusing {
+        if keepsQuiet {
             if !isAtFocusCorner(in: screen) {
                 settleForFocus(in: screen)
             } else if simTime >= nextFocusMicroActionAt,
@@ -1135,6 +1149,10 @@ final class BehaviourDriver {
                 state = .resting(ctx)
                 playFocusMicroAction(action)
             }
+            return
+        }
+        if wantsToDance {
+            startRestingMicroAction(.dancing)
             return
         }
         if simTime >= ctx.restUntil {
@@ -1347,7 +1365,7 @@ final class BehaviourDriver {
                             in: availablePerches) == nil {
             let wasHumanDrop = flight.placedByHuman
             nextPerchAllowedAt = simTime + Double.random(in: 12...24)
-            if isFocusing {
+            if keepsQuiet {
                 settleForFocus(in: screen)
                 return
             }
@@ -1761,9 +1779,11 @@ final class BehaviourDriver {
             playPerchedIdleClip()
         }
 
+        if perch.microAction == .dancing, keepDancing() { return }
+
         // Handle in-progress perched micro-action (preening, happy chirping, or fluffing).
-        if perch.microAction != nil {
-            if animator.isFinished {
+        if let action = perch.microAction {
+            if animator.isFinished || action == .dancing {
                 perch.microAction = nil
                 perch.nextMicroActionAt = simTime + Double.random(in: 4.5...9.5)
                 perch.mood = sim.mood
@@ -1781,7 +1801,7 @@ final class BehaviourDriver {
         // During Focus, stay quietly perched with calm blinking and occasional cozy
         // in-place micro-actions (preen, stretch, fluff) — never departing, nibbling,
         // chirping, or randomly flipping direction.
-        if isFocusing {
+        if keepsQuiet {
             if simTime >= nextFocusMicroActionAt, let action = pickFocusMicroAction() {
                 perch.microAction = action
                 state = .perched(perch)
@@ -1796,6 +1816,13 @@ final class BehaviourDriver {
                 perch.leaveAt = simTime + Double.random(in: 15...30)
                 state = .perched(perch)
             }
+            return
+        }
+
+        if wantsToDance {
+            perch.microAction = .dancing
+            state = .perched(perch)
+            startDancing()
             return
         }
 
@@ -2028,7 +2055,7 @@ final class BehaviourDriver {
                 return
             }
             if fall.elapsedInPhase >= 0.24 {
-                if isFocusing {
+                if keepsQuiet {
                     settleForFocus(in: screen)
                 } else {
                     pendingFluffOnLanding = true
@@ -2044,7 +2071,7 @@ final class BehaviourDriver {
         position.y = floorY
         // Past the end of the Dock there is nothing there to land on.
         if dock(in: screen) != nil, landIfUnsupported(in: screen) { return }
-        if isFocusing {
+        if keepsQuiet {
             transitionToResting()
         } else if !sprites.fluff.isEmpty {
             playFluffReaction()
@@ -2138,7 +2165,7 @@ final class BehaviourDriver {
 
         if simTime >= waryCtx.waryUntil {
             // In Focus mode Coco stays tense at her post when startled instead of bolting.
-            guard !isFocusing else { return }
+            guard !keepsQuiet else { return }
             if let perch = waryCtx.perch {
                 if runAlongRim(perch, awayFrom: cursor, in: screen) { return }
                 startPerchTakeoff(startled: true, awayFrom: cursor, in: screen)
@@ -2282,7 +2309,7 @@ final class BehaviourDriver {
             }
         }
         if roll < (sim.isHungry ? 0.78 : 0.68) {
-            let hop = sim.mood == .happy && !isDrowsy && !isFocusing
+            let hop = sim.mood == .happy && !isDrowsy && !keepsQuiet
                 && Double.random(in: 0...1) < Self.happyHopChance
             walkTo(x: nearbyX(in: screen), mode: hop ? .hop : .stroll)
         } else {
@@ -2305,6 +2332,8 @@ final class BehaviourDriver {
             animator.play(makeStretchClip())
         case .foraging:
             animator.play(Clip(frames: sprites.peck, fps: 7, loops: false))
+        case .dancing:
+            startDancing()
         }
     }
 
@@ -2380,6 +2409,38 @@ final class BehaviourDriver {
         let rest = perched ? (sprites.perchIdle ?? sprites.idle) : sprites.idle
         let repeated = Array(repeating: sprites.headbob, count: max(1, cycles)).flatMap { $0 }
         return Clip(frames: repeated + [rest], fps: 10.0, loops: false)
+    }
+
+    // MARK: - Dancing
+
+    private var canDance: Bool {
+        isMusicPlaying && !keepsQuiet && !isDrowsy && sim.mood != .sad
+            && attentionPoint == nil && !sprites.headbob.isEmpty
+    }
+
+    private var wantsToDance: Bool { canDance && simTime >= nextDanceAt }
+
+    private func startDancing() {
+        danceUntil = simTime + Double.random(in: 4...8)
+        nextDanceAt = danceUntil + Double.random(in: 16...32)
+        playDanceSteps()
+    }
+
+    private func playDanceSteps() {
+        let steps = Array(repeating: sprites.headbob, count: 4).flatMap { $0 }
+        animator.play(Clip(frames: steps, fps: 9, loops: false))
+        onDance?()
+    }
+
+    /// False once the bout is over, or at once when the music stops. The caller then puts
+    /// her back to what she was doing.
+    private func keepDancing() -> Bool {
+        guard canDance else { return false }
+        if animator.isFinished {
+            guard simTime < danceUntil else { return false }
+            playDanceSteps()
+        }
+        return true
     }
 
     private func startHappyFlourish(perched: Bool) {
@@ -2478,7 +2539,7 @@ final class BehaviourDriver {
             }
             return
         }
-        if isFocusing, interactionTarget == nil, sim.sleep == .awake {
+        if keepsQuiet, interactionTarget == nil, sim.sleep == .awake {
             facingRight = position.x < screen.midX
             transitionToResting()
             return
@@ -2690,7 +2751,7 @@ final class BehaviourDriver {
             startPerchApproach(to: dropPerch, in: screen, placedByHuman: true)
             return
         }
-        if isFocusing {
+        if keepsQuiet {
             flyTo(focusCornerTarget(in: screen))
             return
         }
@@ -2799,7 +2860,7 @@ final class BehaviourDriver {
             resumePerchedAfterInterruption(saved, in: screen, fallIfLost: false)
             return
         }
-        if isFocusing {
+        if keepsQuiet {
             settleForFocus(in: screen)
             return
         }
@@ -2850,6 +2911,21 @@ final class BehaviourDriver {
         settleForFocus(in: screen)
     }
 
+    /// Keep out of the way while a camera is on, just as during Focus. In the middle of a
+    /// game she only takes note, and settles when it ends.
+    func beginCall(in screen: NSRect, midGame: Bool = false) {
+        guard !isOnCall else { return }
+        let wasQuiet = keepsQuiet
+        isOnCall = true
+        if !wasQuiet, !midGame { beginFocus(in: screen) }
+    }
+
+    func endCall() {
+        guard isOnCall else { return }
+        isOnCall = false
+        if !keepsQuiet { cancelFocus() }
+    }
+
     /// Resume normal autonomous behaviour after Focus is stopped early.
     func cancelFocus(now: Date = Date()) {
         _ = now
@@ -2870,7 +2946,8 @@ final class BehaviourDriver {
     /// Fly into view and celebrate with musical notes to signal a Focus break without popups.
     func completeFocus(now: Date = Date(), in screen: NSRect) {
         _ = now
-        guard sim.sleep == .awake else {
+        // Nor does she fly across the screen in the middle of a call.
+        guard sim.sleep == .awake, !isOnCall else {
             pendingFocusCelebration = false
             return
         }
@@ -2993,7 +3070,7 @@ final class BehaviourDriver {
             animator.play(makeStretchClip())
         case .fluffing:
             playFluffClip()
-        case .chirping, .foraging:
+        case .chirping, .foraging, .dancing:
             break
         }
     }
@@ -3095,7 +3172,7 @@ final class BehaviourDriver {
             return .fadeIn
         }
 
-        if isFocusing {
+        if keepsQuiet {
             settleFocusSilentlyOnNewSpace(in: visibleScreen)
             return .fadeIn
         }
@@ -3213,7 +3290,7 @@ final class BehaviourDriver {
 
         if sim.sleep != .awake {
             settleSleepingOnNewSpace(in: screen)
-        } else if isFocusing {
+        } else if keepsQuiet {
             settleFocusSilentlyOnNewSpace(in: screen)
         } else {
             position = bottomPoint(nearX: position.x, in: screen)

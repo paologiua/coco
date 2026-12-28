@@ -14,6 +14,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let focusDurationPopup = NSPopUpButton()
     private var focusDurationValues: [Int] = SavedState.focusDurationPresets
     private let spaceSwitchPopup = NSPopUpButton()
+    private let musicCheck = NSButton(checkboxWithTitle: "Dance when music is playing",
+                                      target: nil, action: nil)
+    private let callsCheck = NSButton(checkboxWithTitle: "Keep still while the camera is on",
+                                      target: nil, action: nil)
     private let loginCheck = NSButton(checkboxWithTitle: "Start Coco when I log in", target: nil, action: nil)
     private let updateModePopup = NSPopUpButton()
     private let checkUpdatesButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
@@ -28,7 +32,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
                     _ scale: Int, _ resetOnNextLaunch: Bool,
                     _ updateMode: UpdateMode, _ focusDurationMinutes: Int,
-                    _ spaceSwitchBehavior: SpaceSwitchBehavior) -> Void)?
+                    _ spaceSwitchBehavior: SpaceSwitchBehavior,
+                    _ dancesToMusic: Bool, _ quietDuringCalls: Bool) -> Void)?
     /// Called when the user clicks "Check for Updates…".
     var onCheckForUpdates: (() -> Void)?
 
@@ -36,6 +41,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
               resetOnNextLaunch: Bool, updateMode: UpdateMode,
               focusDurationMinutes: Int,
               spaceSwitchBehavior: SpaceSwitchBehavior,
+              dancesToMusic: Bool, quietDuringCalls: Bool,
               version: String) {
         if window == nil { build() }
         monthPopup.selectItem(at: month ?? 0)      // index 0 is "Not set"
@@ -43,6 +49,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         if let day { dayPopup.selectItem(at: day - 1) }
         rebuildFocusDurations(selecting: focusDurationMinutes)
         spaceSwitchPopup.selectItem(at: SpaceSwitchBehavior.allCases.firstIndex(of: spaceSwitchBehavior) ?? 0)
+        musicCheck.state = dancesToMusic ? .on : .off
+        callsCheck.state = quietDuringCalls ? .on : .off
         loginCheck.state = launchAtLogin ? .on : .off
         updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
         versionLabel.stringValue = "Version \(version)"
@@ -96,6 +104,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let spaceSwitchRow = NSStackView(views: [label("Desktops"), spaceSwitchPopup])
         spaceSwitchRow.spacing = 8
 
+        musicCheck.target = self
+        musicCheck.action = #selector(changed)
+        callsCheck.target = self
+        callsCheck.action = #selector(changed)
+
         loginCheck.target = self
         loginCheck.action = #selector(changed)
 
@@ -142,6 +155,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         content.addArrangedSubview(birthdayRow)
         content.addArrangedSubview(focusRow)
         content.addArrangedSubview(spaceSwitchRow)
+        content.addArrangedSubview(musicCheck)
+        content.addArrangedSubview(callsCheck)
         content.addArrangedSubview(loginCheck)
         content.addArrangedSubview(updateRule)
         content.addArrangedSubview(updatesRow)
@@ -231,7 +246,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                   resetCheck.state == .on,
                   mode,
                   focusMinutes,
-                  spaceBehavior)
+                  spaceBehavior,
+                  musicCheck.state == .on,
+                  callsCheck.state == .on)
     }
 
     /// Verified to work with an ad-hoc signature — the API requires a valid signature,

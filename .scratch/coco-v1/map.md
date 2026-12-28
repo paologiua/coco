@@ -66,6 +66,7 @@ Coco v1 installed and running on the recipient's M3 MacBook (macOS 15 Sequoia), 
 - [Balancing pass: how the numbers actually feel](issues/15-balancing-pass.md): sleep is now measured in minutes rather than hours, a shut lid rests her instead of tiring her, and Coco is deliberately far needier than charted — Hunger 5 h fed a segment at a time, Affection 3 h and frozen while she is off screen. The reunion greeting, designed in [04](issues/04-domain-model.md) and never wired to anything, exists at last.
 - [The bottom of the screen, and the Dock](issues/16-dock-and-floor.md): her floor is the real screen edge, or the top of the Dock when there is one, never both; the bar comes from the private `CoreDockGetRect`. About 60% of her time standing on something, 40% in the air.
 - [The packet](issues/17-packet.md): files dropped on her are carried as references and dragged back out, which moves them as Finder would; an ordinary invisible window takes the drop, because the overlay Space receives none; giving back from Downloads, Desktop or Documents needs macOS's permission for the folder; it hangs from the hat's anchors, so no frame was redrawn.
+- [Music and calls](issues/18-music-and-calls.md): she dances in bouts to whatever is playing, and behaves as in Focus while a camera is on; both read from device state, which needs no permission.
 
 ## Not yet specified
 

@@ -450,6 +450,8 @@ final class Simulation {
     func setFocusDurationMinutes(_ minutes: Int) {
         state.focusDurationMinutes = SavedState.clampFocusDurationMinutes(minutes)
     }
+    func setDancesToMusic(_ on: Bool) { state.dancesToMusic = on }
+    func setQuietDuringCalls(_ on: Bool) { state.quietDuringCalls = on }
     func setSpaceSwitchBehavior(_ behavior: SpaceSwitchBehavior) {
         state.spaceSwitchBehavior = behavior
     }

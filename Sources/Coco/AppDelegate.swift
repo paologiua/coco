@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var seedCatchGame = SeedCatchGame()
     private let windowObserver = WindowObserver()
     private let spaceTracker = SpaceTracker()
+    private let systemActivity = SystemActivity()
     private var isDragging = false
     private let fileCatcher = FileCatcher()
     /// How long the cursor has been by her while she has a packet. She waits for a hand that
@@ -391,6 +392,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             self.particles.stagger(.note, count: Int.random(in: 1...2), at: self.emissionPoint)
         }
+        driver.onDance = { [weak self] in
+            guard let self else { return }
+            self.particles.stagger(.note, count: Int.random(in: 1...2), at: self.emissionPoint)
+        }
         driver.onDrowsyZzz = { [weak self] in
             guard let self else { return }
             self.particles.emit(.zzz, at: self.emissionPoint, drift: Double(ParticleField.pip))
@@ -492,12 +497,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Quit Coco", #selector(quit), key: "q"))
         statusItem.menu = menu
 
-        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode, focusMinutes, spaceSwitchBehavior in
+        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode, focusMinutes, spaceSwitchBehavior, dancesToMusic, quietDuringCalls in
             self?.applySettings(month: month, day: day, launchAtLogin: launchAtLogin,
                                 scale: scale, resetOnNextLaunch: reset,
                                 updateMode: updateMode,
                                 focusDurationMinutes: focusMinutes,
-                                spaceSwitchBehavior: spaceSwitchBehavior)
+                                spaceSwitchBehavior: spaceSwitchBehavior,
+                                dancesToMusic: dancesToMusic,
+                                quietDuringCalls: quietDuringCalls)
         }
         settings.onCheckForUpdates = { [weak self] in
             self?.checkForUpdates(userInitiated: true)
@@ -951,17 +958,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       updateMode: sim.state.effectiveUpdateMode,
                       focusDurationMinutes: sim.focusDurationMinutes,
                       spaceSwitchBehavior: sim.spaceSwitchBehavior,
+                      dancesToMusic: sim.state.effectiveDancesToMusic,
+                      quietDuringCalls: sim.state.effectiveQuietDuringCalls,
                       version: updater.currentVersion.description)
     }
 
     private func applySettings(month: Int?, day: Int?, launchAtLogin: Bool,
                                scale newScale: Int, resetOnNextLaunch: Bool,
                                updateMode: UpdateMode, focusDurationMinutes: Int,
-                               spaceSwitchBehavior: SpaceSwitchBehavior) {
+                               spaceSwitchBehavior: SpaceSwitchBehavior,
+                               dancesToMusic: Bool, quietDuringCalls: Bool) {
         sim.setBirthday(month: month, day: day)
         sim.setLaunchAtLogin(launchAtLogin)
         sim.setResetOnNextLaunch(resetOnNextLaunch)
         sim.setFocusDurationMinutes(focusDurationMinutes)
+        sim.setDancesToMusic(dancesToMusic)
+        sim.setQuietDuringCalls(quietDuringCalls)
         let modeChanged = sim.state.effectiveUpdateMode != updateMode
         sim.setUpdateMode(updateMode)
         if modeChanged { configureUpdateSchedule() }
@@ -1010,6 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var canRunBackgroundUpdate: Bool {
         hasHatched && !isDragging && interactionKind == nil && !sim.isFocusing
+            && !driver.isOnCall
             && !birthdayLetter.isOnScreen && !settings.isVisible
     }
 
@@ -1163,6 +1176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // still delivers the break celebration.
             updateNapFromMachineIdle(now: now)
             sim.advance(to: now)
+            updateSystemActivity()
             if sim.consumeFocusCompletion() {
                 interaction.finish()
                 driver.completeFocus(now: now, in: currentHabitat())
@@ -1330,6 +1344,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Just above and beside her head, on whichever side she is facing, in stage
     /// pixels. Particles rise from here into the headroom.
     private var emissionPoint: CGPoint { driver.emissionPoint }
+
+    /// Music to dance to, and calls to keep out of the way of.
+    private func updateSystemActivity() {
+        systemActivity.refresh(watchMusic: sim.state.effectiveDancesToMusic,
+                               watchCamera: sim.state.effectiveQuietDuringCalls)
+        driver.isMusicPlaying = systemActivity.isMusicPlaying
+        guard systemActivity.isCameraOn != driver.isOnCall else { return }
+        if systemActivity.isCameraOn {
+            windowObserver.markDirty()
+            driver.availablePerches = windowObserver.refreshIfNeeded(now: Date(), mode: .activePerch)
+            driver.beginCall(in: currentHabitat(), midGame: interactionKind != nil)
+        } else {
+            driver.endCall()
+        }
+    }
 
     /// No permissions needed for this — unlike anything that inspects other apps.
     private func updateNapFromMachineIdle(now: Date) {
