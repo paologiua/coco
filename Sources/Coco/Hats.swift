@@ -2,20 +2,36 @@ import AppKit
 import Foundation
 
 /// Wearable hats that Coco can put on dynamically over any animation frame.
-/// Every hat asset shares the same 26-canvas-px (13-art-px) base with a bottom-center
-/// pivot `(0.5, 1.0)`, so one set of per-frame anchors fits all hats.
+/// Every hat asset uses a 2× pixel-art grid with a bottom-center pivot `(0.5, 1.0)`
+/// aligned to Coco's crown, so one set of per-frame anchors fits all hats.
 enum HatKind: String, Codable, CaseIterable, Sendable {
     case party
     case santa
     case crown
     case beanie
+    case tophat
+    case wizard
+    case chef
+    case pirate
+    case viking
+    case cowboy
+    case propeller
+    case mushroom
 
     var displayName: String {
         switch self {
-        case .party:  return "Party Hat"
-        case .santa:  return "Santa Hat"
-        case .crown:  return "Crown"
-        case .beanie: return "Beanie"
+        case .party:     return "Party Hat"
+        case .santa:     return "Santa Hat"
+        case .crown:     return "Crown"
+        case .beanie:    return "Beanie"
+        case .tophat:    return "Top Hat"
+        case .wizard:    return "Wizard Hat"
+        case .chef:      return "Chef Hat"
+        case .pirate:    return "Pirate Hat"
+        case .viking:    return "Viking Helmet"
+        case .cowboy:    return "Cowboy Hat"
+        case .propeller: return "Propeller Cap"
+        case .mushroom:  return "Mushroom Cap"
         }
     }
 }

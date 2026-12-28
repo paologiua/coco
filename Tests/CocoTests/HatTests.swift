@@ -157,4 +157,33 @@ struct HatTests {
             #expect(minRedY >= 50 && maxRedY <= 66, "pompom should be upright at top of hat, got y=\(minRedY)..\(maxRedY)")
         }
     }
+
+    @Test func allHatKindsHaveAssetsMenuIconsAndCompositeOnIdle() throws {
+        let root = repoRoot()
+        let anchorsURL = root.appendingPathComponent("Assets/Hats/hat-anchors.json")
+        let data = try Data(contentsOf: anchorsURL)
+        let decoded = try JSONDecoder().decode(HatAnchorsFile.self, from: data)
+
+        let idleURL = root.appendingPathComponent("Assets/Sprites/idle.png")
+        let idleImg = try #require(NSImage(contentsOf: idleURL))
+        let baseSprite = try #require(Sprite(name: "idle", source: idleImg))
+
+        var images: [HatKind: NSImage] = [:]
+        for kind in HatKind.allCases {
+            let url = root.appendingPathComponent("Assets/Hats/\(kind.rawValue).png")
+            let img = try #require(NSImage(contentsOf: url), "missing PNG asset for hat \(kind.rawValue)")
+            let cg = try #require(img.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            #expect(cg.width % 2 == 0 && cg.height % 2 == 0, "\(kind.rawValue) should align to 2x art grid")
+            images[kind] = img
+        }
+
+        let wardrobe = HatWardrobe(anchors: decoded.frames, images: images)
+        for kind in HatKind.allCases {
+            #expect(wardrobe.menuIcon(for: kind) != nil, "missing menu icon for \(kind.rawValue)")
+            let hatted = wardrobe.sprite(for: baseSprite, wearing: kind)
+            #expect(hatted.name == "idle_hat_\(kind.rawValue)")
+            #expect(hatted.drawnBounds.minY < baseSprite.drawnBounds.minY - 6,
+                    "\(kind.rawValue) should extend above Coco's unhatted crown")
+        }
+    }
 }

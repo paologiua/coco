@@ -162,12 +162,279 @@ const BEANIE_HAT_DEF = {
   ],
 };
 
+// 5. Top Hat — charcoal cylinder with crimson ribbon and gold buckle
+const TOPHAT_DEF = {
+  id: "tophat",
+  label: "Cilindro (Top Hat)",
+  palette: {
+    k: "#171a14",
+    d: "#303547",
+    H: "#5d6685",
+    h: "#444b63",
+    s: "#1f222e",
+    r: "#d92b3a",
+    R: "#f55661",
+    q: "#961a26",
+    Y: "#ffe67a",
+    y: "#f5c431",
+    o: "#c98b18",
+  },
+  rows: [
+    "...kkkkkkkkkkk...",
+    "..kHHhhhhdddssk..",
+    "..kHhdddddddssk..",
+    "...kHddddddssk...",
+    "...kHddddddssk...",
+    "...kHddddddssk...",
+    "...kHddddddssk...",
+    "...kHddddddssk...",
+    "...kRrrYyyrrqk...",
+    "...kRrrYoyrrqk...",
+    ".kkkRrrrrrrrqkkk.",
+    "kHHhhddddddddsssk",
+    "kddsssssssssssssk",
+    ".kkkkkkkkkkkkkkk.",
+  ],
+};
+
+// 6. Wizard Hat — royal purple cone with wide brim, gold band and center star
+const WIZARD_HAT_DEF = {
+  id: "wizard",
+  label: "Mago (Wizard Hat)",
+  palette: {
+    k: "#171a14",
+    p: "#5338a8",
+    P: "#8264de",
+    d: "#342073",
+    Y: "#ffe67a",
+    y: "#f5c431",
+    o: "#c98b18",
+  },
+  rows: [
+    ".......kkk.......",
+    ".......kPk.......",
+    "......kPppk......",
+    "......kPppk......",
+    ".....kPpppdk.....",
+    ".....kPpppdk.....",
+    "....kPppYppdk....",
+    "....kPpYyypdk....",
+    "...kPpppYpppdk...",
+    "...kPpppppppdk...",
+    "..kPpppppppppdk..",
+    "..kYYyyyyyyyook..",
+    ".kkPpppppppppdkk.",
+    "kPPpppppppppppddk",
+    ".kdddddddddddddk.",
+    "..kkkkkkkkkkkkk..",
+  ],
+};
+
+// 7. Chef Hat — fluffy 3-puff white toque with subtle red band stripe
+const CHEF_HAT_DEF = {
+  id: "chef",
+  label: "Chef (Chef Hat)",
+  palette: {
+    k: "#171a14",
+    W: "#ffffff",
+    w: "#eef2fa",
+    g: "#c6d0e3",
+    s: "#9aa8c2",
+    r: "#d9323e",
+    R: "#f55c67",
+    q: "#9c1e28",
+  },
+  rows: [
+    ".....kkkkk.....",
+    "..kkkWWWWWkkk..",
+    ".kWWwWWwwwWWwk.",
+    "kWWwwWwwwwwwwgk",
+    "kWwwgWwwwgwwwgk",
+    "kWwwgwwwwgwwwgk",
+    "kWwwgwwwwgwwwgk",
+    ".kWwgwwwwgwwgk.",
+    "..kssggggggsk..",
+    "..kWwwwwwwwgk..",
+    ".kWwwwwwwwwwgk.",
+    ".kRrrrrrrrrrqk.",
+    ".kWwwwwwwwwwgk.",
+    "..kkkkkkkkkkk..",
+  ],
+};
+
+// 8. Pirate Hat — symmetric bicorne with gold rim and centered mini skull
+const PIRATE_HAT_DEF = {
+  id: "pirate",
+  label: "Pirata (Pirate Hat)",
+  palette: {
+    k: "#171a14",
+    b: "#2c3142",
+    B: "#4a526e",
+    d: "#1a1d29",
+    Y: "#ffe67a",
+    y: "#f5c431",
+    o: "#c98b18",
+    W: "#fafbff",
+    w: "#d2dae8",
+  },
+  rows: [
+    "......kkkkkkk......",
+    "....kkYYyyyookk....",
+    "kk.kYBBbbbbbddok.kk",
+    "kYkkYbbbWWWbbbokkok",
+    "kYBbbbbWkWkWbbbbdok",
+    ".kYBbbbbwWwbbbbdok.",
+    ".kBbbbbbbbbbbbbddk.",
+    "..kBbbbbbbbbbbddk..",
+    "...kBbbbbbbbbddk...",
+    "...kdddddddddddk...",
+    "....kkkkkkkkkkk....",
+  ],
+};
+
+// 9. Viking Helmet — steel dome with curved ivory horns and bronze band
+const VIKING_HAT_DEF = {
+  id: "viking",
+  label: "Vichingo (Viking)",
+  palette: {
+    k: "#171a14",
+    S: "#b4c3d9",
+    s: "#7a889e",
+    d: "#515d70",
+    W: "#faf4e1",
+    w: "#e3d6b8",
+    g: "#bfb08e",
+    Y: "#ffe270",
+    y: "#d99e26",
+    o: "#9e6b14",
+  },
+  rows: [
+    ".......kkkkk.......",
+    ".kk...kSSYSSk...kk.",
+    "kWWk.kSSsYssdk.kWWk",
+    "kWwk.kSssYssdk.kwwk",
+    "kWwk.kSssYssdk.kwwk",
+    ".kWwkkSssYssdkkwwk.",
+    ".kWwwkSssYssdkwwgk.",
+    "..kggkSssYssdkggk..",
+    "...kkSsssYsssdkk...",
+    "...kSssssYssssdk...",
+    "...kYoYyYoYyYoYk...",
+    "...koooooooooook...",
+    "....kkkkkkkkkkk....",
+  ],
+};
+
+// 10. Cowboy Hat — warm saddle-brown Western hat with pinched crown and upturned brim
+const COWBOY_HAT_DEF = {
+  id: "cowboy",
+  label: "Cowboy (Cowboy Hat)",
+  palette: {
+    k: "#171a14",
+    B: "#cf8646",
+    b: "#9e5928",
+    d: "#6e3916",
+    c: "#472310",
+    Y: "#ffe67a",
+    y: "#f5c431",
+  },
+  rows: [
+    ".....kkk...kkk.....",
+    "....kBBbkkkbBBk....",
+    "....kBBbbdbbbdk....",
+    "....kBbbbbbbbdk....",
+    "....kBbbbbbbbdk....",
+    "kk..kcccYyyccck..kk",
+    "kBkkBccccyccccdkkdk",
+    "kBBbbbbbbbbbbbbbddk",
+    ".kBbbbbbbbbbbbbbdk.",
+    "..kdddddddddddddk..",
+    "...kkkkkkkkkkkkk...",
+  ],
+};
+
+// 11. Propeller Cap — symmetric multicolor cap with silver top propeller
+const PROPELLER_HAT_DEF = {
+  id: "propeller",
+  label: "Elica (Propeller)",
+  palette: {
+    k: "#171a14",
+    S: "#ffffff",
+    s: "#aebcd1",
+    g: "#6e7b91",
+    R: "#ff6359",
+    r: "#d92b36",
+    q: "#a61d28",
+    Y: "#ffe866",
+    y: "#ebba21",
+    B: "#4fa0ff",
+    b: "#2664bd",
+    n: "#1c4587",
+    W: "#f6f8fc",
+    c: "#cfd9ea",
+  },
+  rows: [
+    ".....kkk.....",
+    ".kkkkkRkkkkk.",
+    "kSSssgRgssSSk",
+    ".kkkkkgkkkkk.",
+    ".....kgk.....",
+    "...kkkgkkk...",
+    "..kRRYYYrrk..",
+    ".kBBRYYYrrbk.",
+    ".kBBRYYYrrbk.",
+    "kBBBRYYYrrbbk",
+    "kBBbrYyyrqbbk",
+    "kbbbrYyyrqnnk",
+    "kWWWWWWWWWWck",
+    ".kkkkkkkkkkk.",
+  ],
+};
+
+// 12. Mushroom Cap — red toadstool cap with symmetric white spots and cream gills
+const MUSHROOM_HAT_DEF = {
+  id: "mushroom",
+  label: "Fungo (Mushroom)",
+  palette: {
+    k: "#171a14",
+    R: "#f5534e",
+    r: "#d42a32",
+    d: "#961824",
+    W: "#ffffff",
+    w: "#e8edf5",
+    c: "#f7ebd2",
+    g: "#ccb68f",
+  },
+  rows: [
+    ".....kkkkkkk.....",
+    "...kkRRrrrddkk...",
+    "..kRRrrWWWrrddk..",
+    ".kRRrrrWwWrrrddk.",
+    "kRRrrrrrrrrrrrddk",
+    "kRWWrrrrrrrrrWWdk",
+    "kRWwrrrrrrrrrwWdk",
+    "kRrrrrrrrrrrrrddk",
+    ".krrrrrrrrrrrrdk.",
+    "..kccgccgccgcck..",
+    "..kggcggcggcggk..",
+    "...kkkkkkkkkkk...",
+  ],
+};
+
 export function createBuiltInHats() {
   return [
     buildPixelHat(PARTY_HAT_DEF),
     buildPixelHat(SANTA_HAT_DEF),
     buildPixelHat(CROWN_HAT_DEF),
     buildPixelHat(BEANIE_HAT_DEF),
+    buildPixelHat(TOPHAT_DEF),
+    buildPixelHat(WIZARD_HAT_DEF),
+    buildPixelHat(CHEF_HAT_DEF),
+    buildPixelHat(PIRATE_HAT_DEF),
+    buildPixelHat(VIKING_HAT_DEF),
+    buildPixelHat(COWBOY_HAT_DEF),
+    buildPixelHat(PROPELLER_HAT_DEF),
+    buildPixelHat(MUSHROOM_HAT_DEF),
   ];
 }
 
