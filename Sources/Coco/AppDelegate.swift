@@ -1208,6 +1208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ticks += 1
         let now = Date()
         let dt = 1 / runningHz
+        letGoIfReleasedUnseen(dt: dt)
 
         if ticks % Int(runningHz) == 0 {
             // Wake from an idle nap before advancing so returning right as Focus expires
@@ -1488,17 +1489,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let folderAccess = FolderAccess()
 
-    /// Files macOS does not let her pass on are shown in Finder instead, to be taken there.
+    /// Files macOS does not let her pass on stay with her. If there are no others, they are shown
+    /// in Finder instead, to be taken there.
     private func filesToHandOver() -> [Packet.Found] {
         let found = locatePacket()
         guard !found.isEmpty else { return [] }
-        let files = found.map(\.url)
-        let allowed = folderAccess.allows(files, within: 0.3)
-        if allowed == false {
-            particles.stagger(.refused, count: 2, at: emissionPoint)
-            NSWorkspace.shared.activateFileViewerSelecting(files)
-        }
-        return allowed == true ? found : []
+        let answers = folderAccess.allows(found.map(\.url), within: 0.3)
+        let allowed = zip(found, answers).filter { $1 == true }.map(\.0)
+        let refused = zip(found, answers).filter { $1 == false }.map(\.0.url)
+        if allowed.count < found.count { particles.stagger(.refused, count: 2, at: emissionPoint) }
+        if allowed.isEmpty, !refused.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(refused) }
+        return allowed
     }
 
     /// She keeps what the drag did not carry, and says so if it is because she cannot find it.
@@ -1583,6 +1584,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         driver.dragged(to: CGPoint(x: origin.x, y: origin.y + driver.floorOffset))
         panel.setFrameOrigin(origin)
     }
+
+    /// The screen locked while she was held, and the lock screen kept the `mouseUp`. The wait is
+    /// for the one that is only late.
+    private func letGoIfReleasedUnseen(dt: Double) {
+        guard isDragging, NSEvent.pressedMouseButtons & 1 == 0 else {
+            secondsReleasedUnseen = 0
+            return
+        }
+        secondsReleasedUnseen += dt
+        guard secondsReleasedUnseen >= 0.5 else { return }
+        secondsReleasedUnseen = 0
+        isDragging = false
+        grabOffset = nil
+        if view.abandonPress() {
+            windowObserver.markDirty()
+            driver.availablePerches = windowObserver.refreshIfNeeded(now: Date(), mode: .activePerch)
+            driver.endDrag(screen: currentHabitat())
+        } else {
+            driver.settle(screen: currentHabitat())
+        }
+    }
+
+    private var secondsReleasedUnseen = 0.0
 
     /// Every path out of here must leave the dragged state. An early version only left
     /// it when the pet succeeded, so a refused pet froze Coco mid-air permanently.

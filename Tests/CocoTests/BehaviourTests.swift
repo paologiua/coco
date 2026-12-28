@@ -728,6 +728,95 @@ struct BehaviourTests {
         #expect(driver.behaviour == .perchTakeoff || driver.frame.name.hasPrefix("walk"))
     }
 
+    private func window(_ id: UInt32, x: ClosedRange<Double>, top: Double) -> Perch {
+        Perch(id: id, frame: CGRect(x: x.lowerBound, y: 100, width: x.upperBound - x.lowerBound, height: top - 100),
+              exposedTopSpans: [(x.lowerBound + 20)...(x.upperBound - 20)], isApplicationWindow: true)
+    }
+
+    /// Dropped onto the window, and settled there.
+    private func perchedDriver(_ sim: Simulation, on ledge: Perch, withPerchLand: Bool = false) throws -> BehaviourDriver {
+        let driver = try makeDriver(sim, withPerchLand: withPerchLand)
+        driver.availablePerches = [ledge]
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: ledge.frame.maxY + 40))
+        driver.endDrag(screen: screen)
+        for _ in 0..<60 where driver.behaviour != .perched { tick(driver) }
+        try #require(driver.behaviour == .perched)
+        return driver
+    }
+
+    private func tick(_ driver: BehaviourDriver, times: Int = 1) {
+        for _ in 0..<times {
+            driver.tick(dt: 0.05, now: now, cursor: CGPoint(x: -9000, y: -9000), screen: screen)
+        }
+    }
+
+    private func sleeper() -> Simulation {
+        var state = SavedState.fresh(now: now)
+        state.sleep = .deep
+        state.needs.energy = 5
+        return Simulation(state: state)
+    }
+
+    @Test func aLandingCutShortSetsHerWingsBeatingAgain() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)), withPerchLand: true)
+        driver.availablePerches = [window(42, x: 200...700, top: 400)]
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 360, y: 445))
+        driver.endDrag(screen: screen)
+        for _ in 0..<60 where !driver.frame.name.hasPrefix("perch_land") { tick(driver) }
+        try #require(driver.frame.name.hasPrefix("perch_land"))
+        driver.availablePerches = []
+        tick(driver)
+        #expect(driver.behaviour == .flying)
+        #expect(driver.frame.name.hasPrefix("fly"))
+    }
+
+    @Test func aWindowResizedFromOneSideAndThenTheOtherKeepsHer() throws {
+        let driver = try perchedDriver(Simulation(state: .fresh(now: now)), on: window(42, x: 200...700, top: 400))
+        driver.availablePerches = [window(42, x: 200...760, top: 400)]
+        tick(driver)
+        driver.availablePerches = [window(42, x: 150...760, top: 400)]
+        tick(driver)
+        #expect(driver.behaviour == .perched)
+        // Moved as a whole it still slips from under her.
+        driver.availablePerches = [window(42, x: 180...790, top: 400)]
+        tick(driver)
+        #expect(driver.behaviour == .falling)
+    }
+
+    @Test func wakingOnAWindowThatWasMovedUnderHerSheStays() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try perchedDriver(sim, on: window(42, x: 200...700, top: 400))
+        sim.putToSleep(at: now)
+        tick(driver, times: 5)
+        try #require(driver.behaviour == .sleeping)
+        driver.availablePerches = [window(42, x: 240...740, top: 400)]
+        tick(driver, times: 5)
+        try #require(driver.behaviour == .sleeping)
+        sim.wakeByDragging()
+        tick(driver, times: 10)
+        #expect(driver.behaviour == .perched)
+    }
+
+    @Test func aClickOnHerAsleepLeavesHerWhereSheIs() throws {
+        let driver = try makeDriver(sleeper())
+        let back = window(1, x: 200...700, top: 600), front = window(2, x: 200...700, top: 500)
+        driver.availablePerches = [back]
+        driver.moveTo(CGPoint(x: 360, y: 600))
+        tick(driver, times: 5)
+        try #require(driver.behaviour == .sleeping && driver.position.y == 600)
+        driver.availablePerches = [front, back]
+        driver.beginDrag()
+        tick(driver)
+        driver.settle(screen: screen)
+        for _ in 0..<40 {
+            #expect(driver.behaviour == .sleeping && !driver.frame.name.hasPrefix("fly"))
+            tick(driver)
+        }
+        #expect(driver.position == CGPoint(x: 360, y: 600))
+    }
+
     @Test func releasedFarFromAnyLedgeFliesAwayButNearTheDockSheTakesIt() throws {
         let sim = Simulation(state: .fresh(now: now))
         let driver = try makeDriver(sim)

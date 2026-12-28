@@ -58,10 +58,49 @@ import Testing
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let kept = try file("a.txt", in: folder)
-        #expect(FolderAccess().allows([kept], within: 5) == true)
+        #expect(FolderAccess().allows([kept], within: 5) == [true])
         try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
-        #expect(FolderAccess().allows([kept], within: 5) == false)
+        #expect(FolderAccess().allows([kept], within: 5) == [false])
+    }
+
+    @Test func aFolderSheMayNotReadDoesNotHoldBackTheOthers() throws {
+        let open = try folder(), closed = try folder()
+        defer { for url in [open, closed] { try? FileManager.default.removeItem(at: url) } }
+        let a = try file("a.txt", in: open), b = try file("b.txt", in: closed)
+        try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: closed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path) }
+        let access = FolderAccess()
+        #expect(access.allows([b, a, b], within: 5) == [false, true, false])
+        #expect(access.allows([a], within: 5) == [true], "and she can be asked again")
+    }
+
+    @Test func aFileInTheTrashIsNoLongerInThePacket() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let trash = folder.appendingPathComponent(".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let a = try file("a.txt", in: folder), b = try file("b.txt", in: folder)
+        let packet = try #require(Packet(files: [a, b]))
+        try FileManager.default.moveItem(at: a, to: trash.appendingPathComponent("a.txt"))
+        #expect(canonical(packet.locate()) == canonical([b]))
+        #expect(!packet.isGone)
+        try FileManager.default.moveItem(at: b, to: trash.appendingPathComponent("b.txt"))
+        #expect(packet.isGone)
+    }
+
+    /// It used to take time with the square of their number: seconds for a few hundred.
+    @Test func manyFilesAtOnceAreTakenQuickly() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try (0..<500).map { try file("\($0).txt", in: folder) }
+        var packet: Packet?
+        let time = ContinuousClock().measure {
+            packet = Packet(files: files)
+            packet?.add(files)
+        }
+        #expect(packet?.items.count == 500)
+        #expect(time < .seconds(2), "\(time)")
     }
 
     @Test func theSameFileTwiceIsOneAndSomethingThatIsNoFileIsNone() throws {
@@ -243,6 +282,13 @@ import Testing
         #expect(carried == 1, "picked up without moving the pointer")
         view.mouseUp(with: try mouse(.leftMouseUp))
         #expect(releases == [true, false])
+
+        // Released where the app could not see it: a late `mouseUp` means nothing any more.
+        view.mouseDown(with: try mouse(.leftMouseDown))
+        #expect(!view.abandonPress())
+        view.mouseUp(with: try mouse(.leftMouseUp))
+        try await Task.sleep(for: pastHold)
+        #expect(carried == 1 && releases.count == 2)
     }
 
     @MainActor

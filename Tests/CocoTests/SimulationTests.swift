@@ -518,6 +518,29 @@ struct SimulationTests {
         #expect(text == "/Some Folder/Coco.app\n")
     }
 
+    @Test func aChoiceThisVersionDoesNotKnowDoesNotCostTheRest() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("coco-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = Store(directory: dir)
+        var state = SavedState.fresh(now: epoch)
+        state.needs.hunger = 33
+        state.selectedHat = .wizard
+        state.updateMode = .manual
+        state.spaceSwitchBehavior = .flyIn
+        store.save(state)
+        let known = store.load()
+        #expect(known.selectedHat == .wizard && known.updateMode == .manual)
+        #expect(known.spaceSwitchBehavior == .flyIn && known.plumage == state.plumage)
+
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any])
+        for key in ["selectedHat", "updateMode", "spaceSwitchBehavior", "plumage"] { json[key] = "from the future" }
+        try JSONSerialization.data(withJSONObject: json).write(to: store.url)
+        let loaded = store.load()
+        #expect(loaded.needs.hunger == 33)
+        #expect(loaded.selectedHat == nil && loaded.updateMode == nil)
+        #expect(loaded.spaceSwitchBehavior == nil && loaded.plumage == nil)
+    }
+
     @Test func onlyAnUpdateRegistersTheLoginItemAgain() {
         func again(_ wanted: Bool, _ isNew: Bool, _ status: SMAppService.Status) -> Bool {
             LoginItem.shouldRegisterAgain(wanted: wanted, isNewVersion: isNew, status: status)

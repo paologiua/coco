@@ -267,6 +267,9 @@ enum Perches {
         case right
     }
 
+    /// How far a window's side may shift before it counts as moved.
+    static let edgeTolerance = 4.0
+
     /// Validate whether a perch at `(perchID, footX, expectedTopY)` is still present, unmoved
     /// (both vertically and horizontally), and unoccluded at `footX`.
     ///
@@ -288,7 +291,6 @@ enum Perches {
         guard let current = perches.first(where: { $0.id == perchID }),
               abs(current.frame.maxY - expectedTopY) <= 2.5
         else { return nil }
-        let edgeTolerance = 4.0
         if current.isApplicationWindow, let minX = expectedMinX, let maxX = expectedMaxX {
             let leftMoved = abs(Double(current.frame.minX) - minX) > edgeTolerance
             let rightMoved = abs(Double(current.frame.maxX) - maxX) > edgeTolerance

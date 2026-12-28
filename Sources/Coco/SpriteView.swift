@@ -206,6 +206,17 @@ final class SpriteView: NSView {
         hasMoved = false
     }
 
+    /// The button came up where nobody could tell her: on the lock screen, say. Returns whether
+    /// she had been picked up.
+    func abandonPress() -> Bool {
+        pendingHold?.cancel()
+        defer {
+            pressedAt = nil
+            hasMoved = false
+        }
+        return hasMoved
+    }
+
     // MARK: - Files
 
     private func handOver(with event: NSEvent) {

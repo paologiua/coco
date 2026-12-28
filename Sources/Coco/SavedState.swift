@@ -1,5 +1,20 @@
 import Foundation
 
+/// A choice among named options that may be written by a newer or an older Coco. A name this one
+/// does not know reads as no choice, instead of making the whole state unreadable.
+protocol SavedChoice: RawRepresentable, Codable where RawValue == String {}
+extension UpdateMode: SavedChoice {}
+extension SpaceSwitchBehavior: SavedChoice {}
+extension HatKind: SavedChoice {}
+extension Plumage: SavedChoice {}
+
+extension KeyedDecodingContainer {
+    /// Preferred over the standard one by the decoding the compiler writes for `SavedState`.
+    func decodeIfPresent<Choice: SavedChoice>(_ type: Choice.Type, forKey key: Key) throws -> Choice? {
+        (try? decode(String.self, forKey: key)).flatMap(Choice.init(rawValue:))
+    }
+}
+
 /// How Coco checks for and applies GitHub Release updates.
 enum UpdateMode: String, Codable, CaseIterable, Sendable {
     /// Checks in the background and automatically installs & restarts when Coco is idle.

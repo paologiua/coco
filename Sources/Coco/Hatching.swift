@@ -56,7 +56,9 @@ final class Hatching {
         notice = panel
     }
 
-    private func hatch(on screen: NSRect) {
+    private func hatch(on offered: NSRect) {
+        // Where the egg is now: the display it was offered on may be gone.
+        let screen = notice?.screen?.visibleFrame ?? offered
         notice?.orderOut(nil)
         notice = nil
 

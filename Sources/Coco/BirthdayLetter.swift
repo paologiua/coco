@@ -57,7 +57,8 @@ final class BirthdayLetter {
         guard let image = Self.load("invitation", in: "LetterAnim") else { return }
 
         let size = Self.fit(image.size, into: CGSize(width: 460, height: 200))
-        showBackdrop(on: screen, level: 1) { [weak self] in self?.dismissInvitation() }
+        // Below Coco, who is at the level of the status bar: she can still be petted.
+        showBackdrop(on: screen, level: -1) { [weak self] in self?.dismissInvitation() }
         let panel = Self.makePanel(size: size, on: screen, level: 2)
         panel.alphaValue = 1
         let view = ClickableImageView(frame: NSRect(origin: .zero, size: size))

@@ -155,8 +155,6 @@ final class BehaviourDriver {
         }
         let perchID: UInt32
         let footX: Double
-        let windowMinX: Double
-        let windowMaxX: Double
         let start: CGPoint
         let control: CGPoint
         let landing: CGPoint
@@ -245,6 +243,8 @@ final class BehaviourDriver {
         /// Saved across `beginDrag()` so a quick petting click on a perched bird returns her
         /// to her window edge instead of stranding her in mid-air.
         var perchBeforeDrag: ActivePerch?
+        /// Likewise for a click on her while she sleeps: she goes on sleeping where she was.
+        var sleepBeforeDrag: SleepingContext?
         /// The hand has moved her, or has held her long enough. Until then the press may still be a pet.
         var isCarried = false
     }
@@ -266,8 +266,6 @@ final class BehaviourDriver {
     private struct SpaceEntryPerch {
         let id: UInt32
         let footX: Double
-        let windowMinX: Double
-        let windowMaxX: Double
     }
 
     private struct SpaceEntryFlight {
@@ -1000,27 +998,30 @@ final class BehaviourDriver {
         }
     }
 
+    /// The ledge she slept on, as it is now: it may have been moved along under her feet, which
+    /// she sleeps through.
+    private func perchToWakeOn(from sleepCtx: SleepingContext) -> ActivePerch? {
+        guard sleepCtx.arrived, let bed = sleepCtx.perch,
+              let perch = Perches.validate(perchID: bed.id,
+                                           footX: bodyCentre.x,
+                                           expectedTopY: bed.frame.maxY,
+                                           in: availablePerches) else { return nil }
+        return ActivePerch(
+            id: perch.id,
+            footX: bodyCentre.x,
+            topY: Double(perch.frame.maxY),
+            windowMinX: Double(perch.frame.minX),
+            windowMaxX: Double(perch.frame.maxX),
+            leaveAt: simTime + stayLength(Self.perchStay),
+            nextMicroActionAt: simTime + Double.random(in: 3.5...7.5),
+            microAction: nil,
+            mood: sim.mood,
+            drowsy: isDrowsy
+        )
+    }
+
     private func handleWakeFromSleep(_ sleepCtx: SleepingContext, screen: NSRect) {
-        var restoredPerch: ActivePerch?
-        if sleepCtx.arrived,
-           let perch = sleepCtx.perch,
-           Perches.validate(perchID: perch.id,
-                            footX: bodyCentre.x,
-                            expectedTopY: perch.frame.maxY,
-                            in: availablePerches) != nil {
-            restoredPerch = ActivePerch(
-                id: perch.id,
-                footX: bodyCentre.x,
-                topY: Double(perch.frame.maxY),
-                windowMinX: Double(perch.frame.minX),
-                windowMaxX: Double(perch.frame.maxX),
-                leaveAt: simTime + stayLength(Self.perchStay),
-                nextMicroActionAt: simTime + Double.random(in: 3.5...7.5),
-                microAction: nil,
-                mood: sim.mood,
-                drowsy: isDrowsy
-            )
-        }
+        let restoredPerch = perchToWakeOn(from: sleepCtx)
         if keepsQuiet {
             nextFocusMicroActionAt = simTime + Double.random(in: 30...65)
         }
@@ -1346,8 +1347,6 @@ final class BehaviourDriver {
         }
         let flight = PerchFlight(perchID: choice.perch.id,
                                  footX: choice.footX,
-                                 windowMinX: Double(choice.perch.frame.minX),
-                                 windowMaxX: Double(choice.perch.frame.maxX),
                                  start: start,
                                  control: control,
                                  landing: landing,
@@ -1364,10 +1363,10 @@ final class BehaviourDriver {
         var flight = initialFlight
 
         // Verify the destination window is still there and unoccluded while flying to it.
-        if Perches.validate(perchID: flight.perchID,
-                            footX: flight.footX,
-                            expectedTopY: flight.landing.y,
-                            in: availablePerches) == nil {
+        guard let window = Perches.validate(perchID: flight.perchID,
+                                            footX: flight.footX,
+                                            expectedTopY: flight.landing.y,
+                                            in: availablePerches) else {
             let wasHumanDrop = flight.placedByHuman
             nextPerchAllowedAt = simTime + Double.random(in: 12...24)
             if keepsQuiet {
@@ -1411,7 +1410,7 @@ final class BehaviourDriver {
                     state = .perchingApproach(flight)
                     animator.play(Clip(frames: settleFrames, fps: 10.0, loops: false))
                 } else {
-                    finishPerchLanding(flight: flight)
+                    finishPerchLanding(flight: flight, on: window)
                 }
             } else {
                 state = .perchingApproach(flight)
@@ -1420,12 +1419,12 @@ final class BehaviourDriver {
         case .touchingDown:
             position = flight.landing
             if animator.isFinished {
-                finishPerchLanding(flight: flight)
+                finishPerchLanding(flight: flight, on: window)
             }
         }
     }
 
-    private func finishPerchLanding(flight: PerchFlight) {
+    private func finishPerchLanding(flight: PerchFlight, on window: Perch) {
         let staySeconds: Double
         if flight.placedByHuman {
             staySeconds = Double.random(in: 45...90)
@@ -1438,8 +1437,8 @@ final class BehaviourDriver {
             id: flight.perchID,
             footX: flight.footX,
             topY: flight.landing.y,
-            windowMinX: flight.windowMinX,
-            windowMaxX: flight.windowMaxX,
+            windowMinX: Double(window.frame.minX),
+            windowMaxX: Double(window.frame.maxX),
             leaveAt: simTime + staySeconds,
             nextMicroActionAt: simTime + Double.random(in: 3.2...7.5),
             microAction: nil,
@@ -1769,6 +1768,17 @@ final class BehaviourDriver {
         guard let currentWindow = validateActivePerch(perch, allowCornerEdge: perch.rimAction != nil) else {
             losePerch(perch, in: screen)
             return
+        }
+
+        // One edge has moved: the window was resized. Remember it, or resizing it from the other
+        // side later would look like both had moved. Not for less than the tolerance, or a window
+        // dragged slowly would take her along.
+        let leftMoved = abs(Double(currentWindow.frame.minX) - perch.windowMinX) > Perches.edgeTolerance
+        let rightMoved = abs(Double(currentWindow.frame.maxX) - perch.windowMaxX) > Perches.edgeTolerance
+        if leftMoved != rightMoved {
+            if leftMoved { perch.windowMinX = Double(currentWindow.frame.minX) }
+            if rightMoved { perch.windowMaxX = Double(currentWindow.frame.maxX) }
+            state = .perched(perch)
         }
 
         // Handle a walk along the edge, or the walk-to-corner / corner-nibble / return sequence.
@@ -2571,16 +2581,6 @@ final class BehaviourDriver {
 
     private func transition(to next: State) {
         let wasAirborne = isAirborne
-        let wasAirborneFlight: Bool
-        switch state {
-        case .flying, .spaceEntry, .perchingApproach:
-            wasAirborneFlight = true
-        case .sleeping(let prev):
-            wasAirborneFlight = !prev.arrived
-        default:
-            wasAirborneFlight = false
-        }
-
         state = next
         switch next {
         case .resting:
@@ -2590,9 +2590,7 @@ final class BehaviourDriver {
             playWalkClip(fps: ctx.mode == .run ? Self.runFps : 8.0)
 
         case .flying:
-            if !wasAirborneFlight {
-                animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
-            }
+            keepWingsBeating()
 
         case .spaceEntry:
             animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
@@ -2643,13 +2641,20 @@ final class BehaviourDriver {
         case .sleeping(let ctx):
             if ctx.arrived {
                 animator.play(.still(sprites.blink[2]))
-            } else if !wasAirborneFlight {
-                animator.play(Clip(frames: sprites.fly, fps: 12, loops: true))
+            } else {
+                keepWingsBeating()
             }
 
         case .reacting:
             break
         }
+    }
+
+    /// Without starting the wingbeat over if it is already going. Asked of the clip and not of
+    /// the state she comes from: a landing cut short leaves her in the air in a still pose.
+    private func keepWingsBeating() {
+        let isBeating = animator.clip.loops && animator.clip.frames.first?.name == sprites.fly.first?.name
+        if !isBeating { animator.play(Clip(frames: sprites.fly, fps: 12, loops: true)) }
     }
 
     private func transitionToResting(duration: Double? = nil) {
@@ -2732,7 +2737,13 @@ final class BehaviourDriver {
         interactionTarget = nil
         isWatchingForToss = false
         pendingFluffOnLanding = false
-        transition(to: .dragged(DraggedContext(perchBeforeDrag: savedPerch)))
+        var savedSleep: SleepingContext?
+        switch state {
+        case .sleeping(let ctx): savedSleep = ctx
+        case .dragged(let ctx): savedSleep = ctx.sleepBeforeDrag
+        default: break
+        }
+        transition(to: .dragged(DraggedContext(perchBeforeDrag: savedPerch, sleepBeforeDrag: savedSleep)))
     }
 
     /// Moved by the hand.
@@ -2743,6 +2754,7 @@ final class BehaviourDriver {
             }
             ctx.isCarried = true
             ctx.perchBeforeDrag = nil
+            ctx.sleepBeforeDrag = nil
             state = .dragged(ctx)
         }
         if sim.sleep != .awake { sim.wakeByDragging() }
@@ -2837,6 +2849,9 @@ final class BehaviourDriver {
         if case .dragged(let ctx) = state, let saved = ctx.perchBeforeDrag {
             snapToPerchRim(saved)
             savedPerch = saved
+        } else if case .dragged(let ctx) = state, let sleep = ctx.sleepBeforeDrag {
+            // The hand on the mouse ended her nap between the press and the release.
+            savedPerch = perchToWakeOn(from: sleep)
         } else {
             savedPerch = currentActivePerch()
         }
@@ -2872,6 +2887,10 @@ final class BehaviourDriver {
         interactionTarget = nil
         isWatchingForToss = false
         if startPendingFocusCelebrationIfNeeded(in: screen) { return }
+        if case .dragged(let ctx) = state, let sleep = ctx.sleepBeforeDrag {
+            transition(to: .sleeping(sleep))
+            return
+        }
         if case .dragged(let ctx) = state,
            let saved = ctx.perchBeforeDrag,
            validateActivePerch(saved, allowCornerEdge: saved.rimAction != nil) != nil {
@@ -3246,9 +3265,7 @@ final class BehaviourDriver {
             startY = min(max(landing.y + Double.random(in: 35...85), limit.y.lowerBound),
                          limit.y.upperBound)
             targetPerch = SpaceEntryPerch(id: perchChoice.perch.id,
-                                          footX: perchChoice.footX,
-                                          windowMinX: Double(perchChoice.perch.frame.minX),
-                                          windowMaxX: Double(perchChoice.perch.frame.maxX))
+                                          footX: perchChoice.footX)
         } else {
             landing = chooseSpaceEntryFloorTarget(enteringFrom: edge,
                                                   cursor: cursor,
@@ -3529,10 +3546,10 @@ final class BehaviourDriver {
             return
         }
         if let target = flight.targetPerch,
-           Perches.validate(perchID: target.id,
-                            footX: target.footX,
-                            expectedTopY: flight.landing.y,
-                            in: availablePerches) != nil {
+           let window = Perches.validate(perchID: target.id,
+                                         footX: target.footX,
+                                         expectedTopY: flight.landing.y,
+                                         in: availablePerches) {
             let staySeconds = isDrowsy
                 ? Double.random(in: 30...60)
                 : stayLength(Self.perchStay)
@@ -3540,8 +3557,8 @@ final class BehaviourDriver {
                 id: target.id,
                 footX: target.footX,
                 topY: flight.landing.y,
-                windowMinX: target.windowMinX,
-                windowMaxX: target.windowMaxX,
+                windowMinX: Double(window.frame.minX),
+                windowMaxX: Double(window.frame.maxX),
                 leaveAt: simTime + staySeconds,
                 nextMicroActionAt: simTime + Double.random(in: 3.2...7.5),
                 microAction: nil,

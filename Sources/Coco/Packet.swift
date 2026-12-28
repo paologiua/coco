@@ -1,7 +1,7 @@
 import AppKit
 
 /// Which file it is, whatever it is called and wherever on its volume it has gone.
-struct FileIdentity: Codable, Equatable, Sendable {
+struct FileIdentity: Codable, Hashable, Sendable {
     let volume: String
     let number: UInt64
 
@@ -16,6 +16,11 @@ struct FileIdentity: Codable, Equatable, Sendable {
         number = info.st_ino
     }
 
+    /// Thrown away by the human, though still on the disk.
+    static func isTrashed(_ path: String) -> Bool {
+        path.contains("/.Trash/") || path.contains("/.Trashes/")
+    }
+
     /// Where the file is now, on the volume that holds `neighbour`. Not if it is in the Trash.
     func path(onVolumeOf neighbour: String) -> String? {
         var disk = statfs()
@@ -23,8 +28,7 @@ struct FileIdentity: Codable, Equatable, Sendable {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard fsgetpath(&buffer, buffer.count, &disk.f_fsid, number) > 0 else { return nil }
         let path = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-        let isTrashed = path.contains("/.Trash/") || path.contains("/.Trashes/")
-        return !isTrashed && FileIdentity(path: path) == self ? path : nil
+        return !Self.isTrashed(path) && FileIdentity(path: path) == self ? path : nil
     }
 }
 
@@ -61,13 +65,6 @@ struct Packet: Codable, Equatable, Sendable {
             // old one is gone, and what stands at its path is still the human's file.
             else { return found }
             return URL(fileURLWithPath: own)
-        }
-
-        func isSameFile(as new: Item) -> Bool {
-            guard let here = locate() else { return false }
-            if let mine = FileIdentity(path: here.path), let its = new.identity { return mine == its }
-            return here.resolvingSymlinksInPath().path
-                == URL(fileURLWithPath: new.path).resolvingSymlinksInPath().path
         }
 
         /// Whether the file is really gone, rather than on a disk that is not connected now.
@@ -109,6 +106,7 @@ struct Packet: Codable, Equatable, Sendable {
                let url = try? URL(resolvingBookmarkData: bookmark,
                                   options: [.withoutUI, .withoutMounting],
                                   bookmarkDataIsStale: &stale),
+               !FileIdentity.isTrashed(url.path),
                FileManager.default.fileExists(atPath: url.path) {
                 return url
             }
@@ -127,9 +125,37 @@ struct Packet: Codable, Equatable, Sendable {
 
     /// The same file twice is one file.
     mutating func add(_ files: [URL]) {
+        // Each file is looked for on the disk once, however many there are.
+        var held = Held()
+        for item in items {
+            if let here = item.locate() { held.insert(path: here.path, identity: FileIdentity(path: here.path)) }
+        }
         for file in files where file.isFileURL {
             let item = Item(url: file)
-            if !items.contains(where: { $0.isSameFile(as: item) }) { items.append(item) }
+            if held.insert(path: item.path, identity: item.identity) { items.append(item) }
+        }
+    }
+
+    /// The files in the packet as they are now, told apart by identity, or by path if either of
+    /// the two has none.
+    private struct Held {
+        private var identities: Set<FileIdentity> = []
+        private var paths: Set<String> = []
+        private var pathsWithoutIdentity: Set<String> = []
+
+        /// Returns false if the file is already there.
+        @discardableResult
+        mutating func insert(path: String, identity: FileIdentity?) -> Bool {
+            let path = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            if let identity {
+                guard !identities.contains(identity), !pathsWithoutIdentity.contains(path) else { return false }
+                identities.insert(identity)
+            } else {
+                guard !paths.contains(path) else { return false }
+                pathsWithoutIdentity.insert(path)
+            }
+            paths.insert(path)
+            return true
         }
     }
 
