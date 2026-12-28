@@ -1238,6 +1238,9 @@ function syncContextInspector() {
   const isAnimMode = state.sidebarTab === "animations";
   el.contextCard.classList.toggle("hidden", !isAnimMode);
   el.animReviewBlock.classList.toggle("hidden", !isAnimMode);
+  // They change a whole animation, and in the frames tab none is on screen.
+  el.btnApplyAllAnim.classList.toggle("hidden", !isAnimMode);
+  el.btnInterpolateAnim.classList.toggle("hidden", !isAnimMode);
   if (!isAnimMode) return;
 
   const anim = getSelectedAnimation();
@@ -1283,21 +1286,24 @@ function syncHatInspector() {
     btn.classList.toggle("active", btn.dataset.layer === t.layer);
   });
 
+  const show = (input, value) => {
+    if (input !== fieldBeingTyped) input.value = value;
+  };
   el.hatVisible.checked = t.visible;
   el.hatFlipX.checked = t.flipX;
   el.hatSnapGrid.checked = state.snapGrid;
-  el.hatX.value = String(round2(t.x));
-  el.hatY.value = String(round2(t.y));
-  el.hatRotRange.value = String(Math.round(t.rotation));
-  el.hatRotNum.value = String(round2(t.rotation));
-  el.hatScaleXRange.value = String(t.scaleX);
-  el.hatScaleXNum.value = String(round2(t.scaleX));
-  el.hatScaleYRange.value = String(t.scaleY);
-  el.hatScaleYNum.value = String(round2(t.scaleY));
-  el.hatSkewRange.value = String(Math.round(t.skewX));
-  el.hatSkewNum.value = String(round2(t.skewX));
-  el.hatClipRange.value = String(Math.round(t.clipBottom));
-  el.hatClipNum.value = String(round2(t.clipBottom));
+  show(el.hatX, String(round2(t.x)));
+  show(el.hatY, String(round2(t.y)));
+  show(el.hatRotRange, String(Math.round(t.rotation)));
+  show(el.hatRotNum, String(round2(t.rotation)));
+  show(el.hatScaleXRange, String(t.scaleX));
+  show(el.hatScaleXNum, String(round2(t.scaleX)));
+  show(el.hatScaleYRange, String(t.scaleY));
+  show(el.hatScaleYNum, String(round2(t.scaleY)));
+  show(el.hatSkewRange, String(Math.round(t.skewX)));
+  show(el.hatSkewNum, String(round2(t.skewX)));
+  show(el.hatClipRange, String(Math.round(t.clipBottom)));
+  show(el.hatClipNum, String(round2(t.clipBottom)));
 }
 
 function syncReviewInspector() {
@@ -1352,6 +1358,39 @@ function populateHatPresets() {
 }
 
 // --- Event Wiring ---
+// The field being typed in. It is left alone until the human is done with it: writing the
+// value back after every key would eat a half-typed "-18" or "0.5".
+let fieldBeingTyped = null;
+
+function bindNumber(input, apply) {
+  input.addEventListener("input", () => {
+    // Empty is what a number field says while it holds nothing, or only a minus sign.
+    if (input.value.trim() === "") return;
+    const num = Number(input.value);
+    if (!Number.isFinite(num)) return;
+    fieldBeingTyped = input.type === "number" ? input : null;
+    try {
+      apply(num);
+    } finally {
+      fieldBeingTyped = null;
+    }
+  });
+  input.addEventListener("blur", syncHatInspector);
+}
+
+// Controls of the hat card that do not change the frame on screen.
+const NOT_FRAME_EDITS = "#hatPresetSelect, #inputCustomHat, .btn-file, #customPivotRow, #hatSnapGrid, #hatLockScale";
+const FRAME_EDIT_KEYS = new Set([
+  "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "[", "{", "]", "}",
+  "z", "Z", "h", "H", "f", "F", "i", "I", "p", "P",
+]);
+
+/** An edit belongs to one frame, so the animation stops on it before the edit begins. */
+function pauseToEditFrame(evt) {
+  if (!state.playing || !evt.target.closest("input, button, textarea")) return;
+  if (!evt.target.closest(NOT_FRAME_EDITS)) setPlaying(false);
+}
+
 function bindEvents() {
   // Topbar actions
   el.btnSaveDisk.addEventListener("click", () => saveToDisk());
@@ -1565,6 +1604,12 @@ function bindEvents() {
   });
 
   // Hat controls
+  for (const area of [el.hatSpriteName.closest(".card"), el.frameReviewNotes]) {
+    // Captured, so that it has stopped before the control's own handler runs.
+    for (const type of ["pointerdown", "focusin", "click", "input"]) {
+      area.addEventListener(type, pauseToEditFrame, true);
+    }
+  }
   el.hatPresetSelect.addEventListener("change", () => {
     state.activeHatId = el.hatPresetSelect.value;
     el.customPivotRow.classList.toggle("hidden", state.activeHatId !== "custom");
@@ -1611,14 +1656,8 @@ function bindEvents() {
   el.hatSnapGrid.addEventListener("change", () => {
     state.snapGrid = el.hatSnapGrid.checked;
   });
-  el.hatX.addEventListener("input", () => {
-    const v = Number(el.hatX.value);
-    if (Number.isFinite(v)) setHatTransform(getCurrentSpriteName(), { x: v });
-  });
-  el.hatY.addEventListener("input", () => {
-    const v = Number(el.hatY.value);
-    if (Number.isFinite(v)) setHatTransform(getCurrentSpriteName(), { y: v });
-  });
+  bindNumber(el.hatX, (x) => setHatTransform(getCurrentSpriteName(), { x }));
+  bindNumber(el.hatY, (y) => setHatTransform(getCurrentSpriteName(), { y }));
   document.querySelectorAll(".nudge-pad button").forEach((btn) => {
     btn.addEventListener("click", () => {
       const [dx, dy] = btn.dataset.nudge.split(",").map(Number);
@@ -1627,46 +1666,33 @@ function bindEvents() {
     });
   });
 
-  const bindRot = (val) => {
-    const num = Number(val);
-    if (Number.isFinite(num)) setHatTransform(getCurrentSpriteName(), { rotation: num });
-  };
-  el.hatRotRange.addEventListener("input", () => bindRot(el.hatRotRange.value));
-  el.hatRotNum.addEventListener("input", () => bindRot(el.hatRotNum.value));
+  const setRotation = (rotation) => setHatTransform(getCurrentSpriteName(), { rotation });
+  bindNumber(el.hatRotRange, setRotation);
+  bindNumber(el.hatRotNum, setRotation);
   document.querySelectorAll(".quick-angles button").forEach((btn) => {
-    btn.addEventListener("click", () => bindRot(btn.dataset.angle));
+    btn.addEventListener("click", () => setRotation(Number(btn.dataset.angle)));
   });
 
   el.hatLockScale.addEventListener("change", () => {
     state.lockScale = el.hatLockScale.checked;
   });
-  const bindScale = (axis, raw) => {
-    const num = Number(raw);
-    if (!Number.isFinite(num)) return;
+  const setScale = (axis, num) => {
     if (state.lockScale) {
       setHatTransform(getCurrentSpriteName(), { scaleX: num, scaleY: num });
     } else {
       setHatTransform(getCurrentSpriteName(), axis === "x" ? { scaleX: num } : { scaleY: num });
     }
   };
-  el.hatScaleXRange.addEventListener("input", () => bindScale("x", el.hatScaleXRange.value));
-  el.hatScaleXNum.addEventListener("input", () => bindScale("x", el.hatScaleXNum.value));
-  el.hatScaleYRange.addEventListener("input", () => bindScale("y", el.hatScaleYRange.value));
-  el.hatScaleYNum.addEventListener("input", () => bindScale("y", el.hatScaleYNum.value));
+  for (const input of [el.hatScaleXRange, el.hatScaleXNum]) bindNumber(input, (num) => setScale("x", num));
+  for (const input of [el.hatScaleYRange, el.hatScaleYNum]) bindNumber(input, (num) => setScale("y", num));
 
-  const bindSkew = (raw) => {
-    const num = Number(raw);
-    if (Number.isFinite(num)) setHatTransform(getCurrentSpriteName(), { skewX: num });
-  };
-  el.hatSkewRange.addEventListener("input", () => bindSkew(el.hatSkewRange.value));
-  el.hatSkewNum.addEventListener("input", () => bindSkew(el.hatSkewNum.value));
+  const setSkew = (skewX) => setHatTransform(getCurrentSpriteName(), { skewX });
+  bindNumber(el.hatSkewRange, setSkew);
+  bindNumber(el.hatSkewNum, setSkew);
 
-  const bindClip = (raw) => {
-    const num = Number(raw);
-    if (Number.isFinite(num)) setHatTransform(getCurrentSpriteName(), { clipBottom: Math.max(0, num) });
-  };
-  el.hatClipRange.addEventListener("input", () => bindClip(el.hatClipRange.value));
-  el.hatClipNum.addEventListener("input", () => bindClip(el.hatClipNum.value));
+  const setClip = (num) => setHatTransform(getCurrentSpriteName(), { clipBottom: Math.max(0, num) });
+  bindNumber(el.hatClipRange, setClip);
+  bindNumber(el.hatClipNum, setClip);
 
   // Quick workflow buttons
   el.btnCopyIdle.addEventListener("click", copyFromIdle);
@@ -1736,9 +1762,14 @@ function bindEvents() {
     }
     if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "v") {
       evt.preventDefault();
+      if (state.playing) setPlaying(false);
       pasteTransform();
       return;
     }
+    // Cmd+Z, Cmd+P and the like belong to the browser. Not Option: Italian keyboards need it for [ and ].
+    if (evt.metaKey || evt.ctrlKey) return;
+
+    if (state.playing && FRAME_EDIT_KEYS.has(evt.key)) setPlaying(false);
 
     const spriteName = getCurrentSpriteName();
     const step = evt.shiftKey ? 1 : CANVAS.artPixelSize;

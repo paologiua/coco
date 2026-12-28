@@ -63,6 +63,10 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._send_bytes(raw, "application/json; charset=utf-8", status)
 
     def do_GET(self) -> None:
+        if not self._is_host_ours():
+            self._send_json({"error": "Not from the Studio"}, HTTPStatus.FORBIDDEN)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -104,7 +108,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         # Static files from STUDIO_DIR
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         candidate = (STUDIO_DIR / rel).resolve()
-        if not str(candidate).startswith(str(STUDIO_DIR.resolve())) or not candidate.is_file():
+        if not candidate.is_relative_to(STUDIO_DIR) or not candidate.is_file():
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
 
@@ -115,14 +119,17 @@ class StudioHandler(BaseHTTPRequestHandler):
             ctype = f"{ctype}; charset=utf-8"
         self._send_bytes(candidate.read_bytes(), ctype)
 
-    def _is_from_studio(self) -> bool:
-        """Any page open in the browser can reach this server: only the Studio's own may write."""
+    def _is_host_ours(self) -> bool:
+        """A site can point its own name at 127.0.0.1 and read the answers: only our names count."""
         host = self.headers.get("Host", "")
         bound, port = self.server.server_address[:2]
-        if bound.startswith("127.") and host not in (f"{bound}:{port}", f"localhost:{port}"):
-            return False
+        return not bound.startswith("127.") or host in (f"{bound}:{port}", f"localhost:{port}")
+
+    def _is_from_studio(self) -> bool:
+        """Any page open in the browser can reach this server: only the Studio's own may write."""
         origin = self.headers.get("Origin")
-        return origin is None or origin == f"http://{host}"
+        return self._is_host_ours() and (
+            origin is None or origin == f"http://{self.headers.get('Host', '')}")
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
