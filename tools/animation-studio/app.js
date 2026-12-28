@@ -10,6 +10,7 @@ import {
 const STORAGE_KEYS = {
   hats: "coco_studio_hat_anchors_v1",
   review: "coco_studio_review_v1",
+  unsaved: "coco_studio_unsaved_v1", // present while localStorage is ahead of the disk
 };
 
 const FLOOR_Y = CANVAS.height - CANVAS.floorMargin; // 142
@@ -18,6 +19,8 @@ const FLOOR_Y = CANVAS.height - CANVAS.floorMargin; // 142
 const state = {
   serverAvailable: false,
   dirty: false,
+  revision: 0, // grows with every edit
+  diskLoaded: false, // the files on disk have been read, so they may be overwritten
 
   sidebarTab: "animations", // "animations" | "frames"
   sidebarFilter: "all",
@@ -289,7 +292,15 @@ function setHatTransform(spriteName, patch) {
 
 function markDirty(isDirty = true) {
   state.dirty = isDirty;
+  try {
+    if (isDirty) localStorage.setItem(STORAGE_KEYS.unsaved, "1");
+    else localStorage.removeItem(STORAGE_KEYS.unsaved);
+  } catch {
+    // Ignore quota errors
+  }
   if (isDirty) {
+    state.revision++;
+    scheduleAutosave();
     el.saveStateBadge.textContent = "Modifiche locali";
     el.saveStateBadge.className = "pill pill-warn";
   } else {
@@ -385,8 +396,26 @@ function loadFromLocal() {
   }
 }
 
-async function saveToDisk() {
+const AUTOSAVE_DELAY_MS = 800;
+let autosaveTimer = null;
+let saving = Promise.resolve();
+
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  if (!state.diskLoaded) return;
+  autosaveTimer = setTimeout(() => saveToDisk({ quiet: true }), AUTOSAVE_DELAY_MS);
+}
+
+// One at a time, so that an older save never lands after a newer one.
+function saveToDisk({ quiet = false } = {}) {
+  clearTimeout(autosaveTimer);
+  saving = saving.then(() => writeToDisk(quiet));
+  return saving;
+}
+
+async function writeToDisk(quiet) {
   persistLocal();
+  const revision = state.revision;
   if (!state.serverAvailable) {
     showToast("Server non attivo: salvato in localStorage (usa Esporta JSON)");
     return;
@@ -409,8 +438,9 @@ async function saveToDisk() {
       }),
     ]);
     if (!r1.ok || !r2.ok) throw new Error("Errore HTTP durante il salvataggio");
-    markDirty(false);
-    showToast("Salvato in tools/animation-studio/data/");
+    // Whatever was edited in the meantime has its own save on the way.
+    if (state.revision === revision) markDirty(false);
+    if (!quiet) showToast("Salvato in tools/animation-studio/data/");
   } catch (err) {
     showToast(`Errore salvataggio: ${err.message}`);
   }
@@ -1324,7 +1354,7 @@ function populateHatPresets() {
 // --- Event Wiring ---
 function bindEvents() {
   // Topbar actions
-  el.btnSaveDisk.addEventListener("click", saveToDisk);
+  el.btnSaveDisk.addEventListener("click", () => saveToDisk());
   el.btnExportHats.addEventListener("click", () => {
     downloadJson("coco-hat-anchors.json", buildHatExportPayload());
     showToast("Esportato coco-hat-anchors.json");
@@ -1907,6 +1937,20 @@ function interpolateCurrentAnimation() {
 }
 
 // --- Bootstrap ---
+// Edits that never reached the disk: the human says which version to keep.
+function keepsUnsavedEdits() {
+  let unsaved = false;
+  try {
+    unsaved = localStorage.getItem(STORAGE_KEYS.unsaved) !== null;
+  } catch {
+    // No storage, nothing unsaved
+  }
+  return unsaved && window.confirm(
+    "Ci sono modifiche non salvate su disco.\n\n" +
+    "OK: tieni le modifiche e salvale su disco.\n" +
+    "Annulla: scartale e usa la versione su disco.");
+}
+
 async function init() {
   loadFromLocal();
   populateSpriteDropdowns();
@@ -1931,7 +1975,8 @@ async function init() {
         const info = await spritesRes.json();
         (info.hat || []).forEach((name) => state.availableLegacyHats.add(name));
       }
-      if (hatsRes.ok) {
+      const keepLocal = keepsUnsavedEdits();
+      if (hatsRes.ok && !keepLocal) {
         const payload = await hatsRes.json();
         if (payload.exists && payload.data?.frames) {
           state.hatAnchors = {};
@@ -1940,10 +1985,9 @@ async function init() {
               state.hatAnchors[k] = normalizeHatTransform(v);
             }
           }
-          markDirty(false);
         }
       }
-      if (revRes.ok) {
+      if (revRes.ok && !keepLocal) {
         const payload = await revRes.json();
         if (payload.exists && payload.data) {
           state.review = {
@@ -1952,6 +1996,10 @@ async function init() {
           };
         }
       }
+      // A file that could not be read is not overwritten unless asked to with Save.
+      state.diskLoaded = hatsRes.ok && revRes.ok;
+      if (keepLocal) markDirty();
+      else if (state.diskLoaded) markDirty(false);
     }
   } catch {
     state.serverAvailable = false;

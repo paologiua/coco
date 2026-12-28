@@ -115,12 +115,28 @@ class StudioHandler(BaseHTTPRequestHandler):
             ctype = f"{ctype}; charset=utf-8"
         self._send_bytes(candidate.read_bytes(), ctype)
 
+    def _is_from_studio(self) -> bool:
+        """Any page open in the browser can reach this server: only the Studio's own may write."""
+        host = self.headers.get("Host", "")
+        bound, port = self.server.server_address[:2]
+        if bound.startswith("127.") and host not in (f"{bound}:{port}", f"localhost:{port}"):
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or origin == f"http://{host}"
+
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
         if path not in DATA_FILES:
             self._send_json({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
+            return
+
+        if not self._is_from_studio():
+            self._send_json({"error": "Not from the Studio"}, HTTPStatus.FORBIDDEN)
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._send_json({"error": "Expected application/json"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
             return
 
         try:

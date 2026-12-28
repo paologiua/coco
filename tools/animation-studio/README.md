@@ -25,7 +25,7 @@ Il server si avvia su **`http://127.0.0.1:8765/`** (puoi cambiare porta con `--p
 ### Cosa fa il server (`serve.py`)
 - Serve i file statici dello studio (`index.html`, `app.js`, `animations.js`, `hats.js`, `style.css`).
 - Serve gli sprite live direttamente da `Assets/Sprites/` su `/sprites/<nome>.png` con `Cache-Control: no-store` (quindi ogni modifica agli sprite si vede subito ricaricando).
-- Salva automaticamente lo stato di lavoro in `tools/animation-studio/data/`:
+- Salva automaticamente lo stato di lavoro in `tools/animation-studio/data/`, poco dopo ogni modifica (se restano modifiche non salvate, alla riapertura lo Studio chiede quale versione tenere):
   - `hat-anchors.json` — posizioni/trasformazioni dei cappelli per ogni frame
   - `review.json` — stato di revisione (`OK` / `Da rifare`) e note per ogni animazione
 
