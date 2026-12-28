@@ -28,15 +28,18 @@ final class SpriteView: NSView {
     var onRelease: ((_ wasClick: Bool) -> Void)?
 
     /// The files to hand over when the packet is dragged out of her beak.
-    var filesToHandOver: (() -> [URL])?
+    var filesToHandOver: (() -> [Packet.Found])?
     /// The packet was clicked rather than dragged.
     var onPacketClick: (() -> Void)?
     /// The packet was double-clicked or right-clicked: she is to forget about it.
     var onPacketDismissed: (() -> Void)?
     /// A click that waits to see whether it is the first half of a double one.
     private var pendingClick: DispatchWorkItem?
-    /// The packet left her beak and was let go. `taken` is false if nothing accepted it.
-    var onHandedOver: ((_ taken: Bool) -> Void)?
+    /// The packet left her beak and was let go. `taken` is what that drag carried, or nothing
+    /// if nobody accepted it.
+    var onHandedOver: ((_ taken: [Packet.Item]) -> Void)?
+    /// What each drag carries. More than one while an answer is late.
+    private var carried: [(session: NSDraggingSession, items: [Packet.Item])] = []
     var isHandingOver: Bool { handingOver != nil }
     private var handingOver: NSDraggingSession?
     /// Dropped back on her: whatever the drag says of itself, nobody has taken it.
@@ -201,7 +204,7 @@ final class SpriteView: NSView {
         let files = filesToHandOver?() ?? []
         guard !files.isEmpty else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let items = files.enumerated().map { index, file in
+        let items = files.map(\.url).enumerated().map { index, file in
             let item = NSDraggingItem(pasteboardWriter: Self.pasteboardItem(for: file))
             let step = Double(min(index, 4)) * 4
             item.setDraggingFrame(NSRect(x: point.x - 24 + step, y: point.y - 24 + step, width: 48, height: 48),
@@ -210,8 +213,14 @@ final class SpriteView: NSView {
         }
         secondsWithoutAnswer = 0
         cameBack = false
-        handingOver = beginDraggingSession(with: items, event: event, source: self)
+        let session = beginDraggingSession(with: items, event: event, source: self)
+        handingOver = session
+        carry(files.map(\.item), in: session)
         needsDisplay = true
+    }
+
+    func carry(_ items: [Packet.Item], in session: NSDraggingSession) {
+        carried.append((session, items))
     }
 
     /// The file, and the mark Finder puts on its own drags. With it, a file dropped back in the
@@ -254,6 +263,8 @@ extension SpriteView: NSDraggingSource {
                          operation: NSDragOperation) {
         if handingOver === session { handingOver = nil }
         needsDisplay = true
-        onHandedOver?(!operation.isEmpty && !cameBack)
+        let items = carried.first { $0.session === session }?.items ?? []
+        carried.removeAll { $0.session === session }
+        onHandedOver?(!operation.isEmpty && !cameBack ? items : [])
     }
 }

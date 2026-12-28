@@ -60,6 +60,73 @@ import Testing
         #expect(canonical(packet.locate()) == canonical([b]))
     }
 
+    @Test func aNewFileUnderAnOldNameIsAnotherFile() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let report = try file("report.txt", in: folder)
+        var packet = try #require(Packet(files: [report]))
+        let old = folder.appendingPathComponent("old.txt")
+        try FileManager.default.moveItem(at: report, to: old)
+        _ = try file("report.txt", in: folder)
+        #expect(canonical(packet.locate()) == canonical([old]), "not the one that took its name")
+
+        packet.add([old])
+        #expect(packet.items.count == 1, "the same file, renamed")
+        packet.add([report])
+        #expect(canonical(packet.locate()) == canonical([old, report]))
+    }
+
+    @Test func aFileSavedOverIsStillTheSameOne() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let report = try file("report.txt", in: folder)
+        var packet = try #require(Packet(files: [report]))
+        try Data("a new version".utf8).write(to: report, options: .atomic)
+        #expect(canonical(packet.locate()) == canonical([report]))
+        packet.add([report])
+        #expect(packet.items.count == 1)
+    }
+
+    @Test func aPacketSavedWithoutIdentitiesStillLoads() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let report = try file("report.txt", in: folder)
+        let json = try JSONSerialization.data(withJSONObject: ["items": [["path": report.path]]])
+        var packet = try JSONDecoder().decode(Packet.self, from: json)
+        #expect(canonical(packet.locate()) == canonical([report]))
+        packet.add([report])
+        #expect(packet.items.count == 1)
+    }
+
+    @Test func onlyWhatWasCarriedLeavesThePacket() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = try file("a.txt", in: folder), b = try file("b.txt", in: folder)
+        let packet = try #require(Packet(files: [a, b]))
+        try FileManager.default.removeItem(at: b)
+        let carried = packet.find().map(\.item)
+        #expect(carried.map(\.name) == ["a.txt"])
+        #expect(packet.removing(carried)?.items.map(\.name) == ["b.txt"])
+        #expect(packet.removing(packet.items) == nil)
+    }
+
+    @Test func aFileIsTakenOnlyOverHer() {
+        let catcher = FileCatcher(), bird = CGRect(x: -5000, y: -5000, width: 170, height: 150)
+        defer { catcher.hide() }
+        catcher.canTake = { true }
+        let near = CGPoint(x: bird.maxX + 100, y: bird.midY), over = CGPoint(x: bird.midX, y: bird.midY)
+        for x in [0.0, 10, 10] {
+            catcher.update(buttonDown: true, mouse: CGPoint(x: near.x + x, y: near.y), bird: bird,
+                           reach: 320, mine: false)
+        }
+        #expect(catcher.sensor.phase == .moving)
+        for _ in 0..<3 { #expect(catcher.answer(ofFiles: true, at: near, allowed: .every) == []) }
+        #expect(catcher.isFileComing)
+        #expect(catcher.answer(ofFiles: true, at: over, allowed: .every) == .copy)
+        catcher.canTake = { false }
+        #expect(catcher.answer(ofFiles: true, at: over, allowed: .every) == [])
+    }
+
     @Test func thePacketSurvivesARestartAndAnOlderStateFileStillLoads() throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -176,16 +243,20 @@ import Testing
     @MainActor
     @Test func aPacketDroppedBackOnHerStays() {
         let view = SpriteView(frame: CGRect(x: 0, y: 0, width: 260, height: 261))
-        var taken: [Bool] = []
+        let item = Packet.Item(url: URL(fileURLWithPath: "/tmp/a"))
+        var taken: [[Packet.Item]] = []
         view.onHandedOver = { taken.append($0) }
         let session = NSDraggingSession()
         #expect(view.draggingSession(session, sourceOperationMaskFor: .withinApplication) == .copy)
+        view.carry([item], in: session)
         view.cameBack = true
         view.draggingSession(session, endedAt: .zero, operation: .copy)
         view.cameBack = false
+        view.carry([item], in: session)
         view.draggingSession(session, endedAt: .zero, operation: .move)
+        view.carry([item], in: session)
         view.draggingSession(session, endedAt: .zero, operation: [])
-        #expect(taken == [false, true, false])
+        #expect(taken == [[], [item], []])
 
         let catcher = FileCatcher(), bird = CGRect(x: -5000, y: -5000, width: 170, height: 150)
         catcher.update(buttonDown: true, mouse: .zero, bird: bird, reach: 320, mine: true, returning: true)

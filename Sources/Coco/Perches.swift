@@ -105,9 +105,9 @@ enum Perches {
 
         // Detect Mission Control / Exposé: Dock displays a full-screen overlay ABOVE the
         // persistent Dock container (`layer == 20` is always present full-screen on macOS 26+).
+        let dockID = DockGeometry.processID
         for info in windows {
-            if let owner = info[kCGWindowOwnerName as String] as? String,
-               owner == "Dock",
+            if DockGeometry.isDock(info, processID: dockID),
                let layer = info[kCGWindowLayer as String] as? Int,
                layer > 20,
                let bounds = info[kCGWindowBounds as String] as? [String: Any],

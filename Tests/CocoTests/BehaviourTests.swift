@@ -3052,11 +3052,11 @@ struct BehaviourTests {
         let screens = [(frame: CGRect(x: 0, y: 0, width: 1512, height: 993),
                         visible: CGRect(x: 0, y: 90, width: 1512, height: 858))]
         func window(_ layer: Int) -> [String: Any] {
-            [kCGWindowOwnerName as String: "Dock", kCGWindowLayer as String: layer,
+            [kCGWindowOwnerName as String: "程序坞", kCGWindowOwnerPID as String: 7, kCGWindowLayer as String: layer,
              kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 1512, "Height": 993]]
         }
         func read(_ windows: [[String: Any]], _ rect: CGRect?) -> DockGeometry.Reading {
-            DockGeometry.interpret(windows: windows, reported: rect, primaryHeight: 993,
+            DockGeometry.interpret(windows: windows, dockID: 7, reported: rect, primaryHeight: 993,
                                    screens: screens, lastHeight: 90)
         }
         // All of these were recorded from a real Dock.
@@ -3072,7 +3072,43 @@ struct BehaviourTests {
         #expect(read([window(20)], nil) == .shown(CGRect(x: 0, y: 0, width: 1512, height: 90)))
     }
 
+    @Test func theDockIsKnownByItsProcess() {
+        let named: [String: Any] = [kCGWindowOwnerName as String: "Dock", kCGWindowOwnerPID as String: 8]
+        #expect(!DockGeometry.isDock(named, processID: 7))
+        #expect(DockGeometry.isDock(named, processID: 8))
+        #expect(DockGeometry.isDock(named, processID: nil))
+    }
+
+    /// Once she runs she keeps running, however close the cursor stays behind her.
+    @Test func aRunAlongTheLedgeIsNotCutShort() throws {
+        let long = Perch(id: 22, frame: CGRect(x: 100, y: 200, width: 800, height: 250))
+        var runs = 0
+        for _ in 0..<60 {
+            let driver = try perched(on: long)
+            // The hand that dropped her there is welcome until it has been away.
+            run(driver, seconds: 0.2)
+            guard driver.behaviour == .perched else { continue }
+            func behind() -> CGPoint { CGPoint(x: driver.bodyCentre.x - 60, y: driver.bodyCentre.y) }
+            let start = driver.position.x
+            driver.tick(dt: 0.05, now: now, cursor: behind(), screen: screen)
+            guard driver.behaviour == .perched else { continue }
+            runs += 1
+            for _ in 0..<20 { driver.tick(dt: 0.05, now: now, cursor: behind(), screen: screen) }
+            #expect(driver.behaviour == .perched, "took off in the middle of a run")
+            #expect(driver.position.x > start + 60)
+        }
+        #expect(runs > 5)
+    }
+
     // MARK: - Music and Calls
+
+    @Test func recordingAloneIsNoMusicAndNeitherIsACall() {
+        #expect(SystemActivity.isMusic([(records: false, plays: true)]))
+        #expect(!SystemActivity.isMusic([(records: true, plays: false)]))
+        #expect(SystemActivity.isMusic([(records: true, plays: false), (records: false, plays: true)]))
+        #expect(!SystemActivity.isMusic([(records: true, plays: true), (records: false, plays: true)]))
+        #expect(!SystemActivity.isMusic([]))
+    }
 
     private var ledge: Perch { Perch(id: 21, frame: CGRect(x: 160, y: 200, width: 580, height: 250)) }
 

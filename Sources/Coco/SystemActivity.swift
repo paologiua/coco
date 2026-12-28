@@ -82,10 +82,16 @@ final class SystemActivity {
               output != kAudioObjectUnknown,
               audioValue(output, kAudioDevicePropertyDeviceIsRunningSomewhere) == 1
         else { return false }
-        return !audioProcesses().contains {
-            audioValue($0, kAudioProcessPropertyIsRunningInput) == 1
-                && audioValue($0, kAudioProcessPropertyIsRunningOutput) == 1
-        }
+        return isMusic(audioProcesses().map {
+            (records: audioValue($0, kAudioProcessPropertyIsRunningInput) == 1,
+             plays: audioValue($0, kAudioProcessPropertyIsRunningOutput) == 1)
+        })
+    }
+
+    /// Somebody has to be playing: a headset is one device both ways, and runs while it only
+    /// records.
+    nonisolated static func isMusic(_ processes: [(records: Bool, plays: Bool)]) -> Bool {
+        processes.contains { $0.plays } && !processes.contains { $0.records && $0.plays }
     }
 
     nonisolated private static func audioAddress(

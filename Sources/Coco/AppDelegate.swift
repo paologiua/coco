@@ -375,7 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onPacketClick = { [weak self] in self?.showPacket() }
         // She forgets about the files, which stay where they are.
         view.onPacketDismissed = { [weak self] in self?.setPacket(nil) }
-        view.onHandedOver = { [weak self] taken in if taken { self?.setPacket(nil) } }
+        view.onHandedOver = { [weak self] taken in self?.handedOver(taken) }
         panel.contentView = view
 
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? lastVisibleFrame
@@ -1022,7 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var canRunBackgroundUpdate: Bool {
         hasHatched && !isDragging && interactionKind == nil && !sim.isFocusing
-            && !driver.isOnCall
+            && !driver.isOnCall && !view.isHandingOver && !fileCatcher.isFileComing
             && !birthdayLetter.isOnScreen && !settings.isVisible
     }
 
@@ -1451,15 +1451,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let folderAccess = FolderAccess()
 
     /// Files macOS does not let her pass on are shown in Finder instead, to be taken there.
-    private func filesToHandOver() -> [URL] {
-        let files = locatePacket()
-        guard !files.isEmpty else { return [] }
+    private func filesToHandOver() -> [Packet.Found] {
+        let found = locatePacket()
+        guard !found.isEmpty else { return [] }
+        let files = found.map(\.url)
         let allowed = folderAccess.allows(files, within: 0.3)
         if allowed == false {
             particles.stagger(.refused, count: 2, at: emissionPoint)
             NSWorkspace.shared.activateFileViewerSelecting(files)
         }
-        return allowed == true ? files : []
+        return allowed == true ? found : []
+    }
+
+    /// She keeps what the drag did not carry, and says so if it is because she cannot find it.
+    private func handedOver(_ taken: [Packet.Item]) {
+        guard !taken.isEmpty, let packet = sim.packet else { return }
+        let rest = packet.removing(taken)
+        setPacket(rest)
+        if let rest, rest.find().count < rest.items.count {
+            particles.stagger(.refused, count: 2, at: emissionPoint)
+        }
     }
 
     private func take(_ files: [URL]) {
@@ -1475,8 +1486,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The files that are still there. If none is, she has nothing to give and says so.
-    private func locatePacket() -> [URL] {
-        let files = sim.packet?.locate() ?? []
+    private func locatePacket() -> [Packet.Found] {
+        let files = sim.packet?.find() ?? []
         if files.isEmpty, sim.packet != nil {
             particles.stagger(.refused, count: 2, at: emissionPoint)
             setPacket(nil)
@@ -1485,7 +1496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showPacket() {
-        let files = locatePacket()
+        let files = locatePacket().map(\.url)
         if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
     }
 

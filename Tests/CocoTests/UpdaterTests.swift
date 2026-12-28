@@ -123,6 +123,30 @@ struct UpdaterTests {
         #expect(hash == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
     }
 
+    @Test func onlyOurOwnSignatureIsAccepted() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let script = try String(contentsOf: root.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
+        #expect(script.contains("SIGNER=\"\(AppUpdater.signer)\""), "a release nobody could install")
+
+        // Intact, but signed by nobody in particular.
+        let tool = FileManager.default.temporaryDirectory.appendingPathComponent("coco-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tool) }
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/echo"), to: tool)
+        func codesign(_ arguments: [String]) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            process.arguments = arguments + [tool.path]
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        #expect(try codesign(["--force", "--sign", "-"]) == 0)
+        #expect(try codesign(["--verify", "--strict"]) == 0)
+        #expect(!AppUpdater.isSignedByUs(tool))
+    }
+
     @Test func aBundleWhoseVersionIsNotItsTagIsRejected() throws {
         let tag = AppVersion(major: 1, minor: 1, patch: 0)
         try AppUpdater.verifyVersion("1.1.0", matches: tag)

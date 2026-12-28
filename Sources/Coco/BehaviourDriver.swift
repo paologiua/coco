@@ -2197,9 +2197,15 @@ final class BehaviourDriver {
     private func startled(by cursor: CGPoint, in screen: NSRect) -> Bool {
         let perch: ActivePerch?
         switch state {
+        // Already running: asked again on every tick, she would soon choose to fly instead.
+        case .walking(let walk) where walk.mode == .run:
+            return false
         case .resting, .walking:
             perch = nil
         case .perched(let current):
+            // On a ledge, unless the cursor has got ahead of her.
+            if case .walking(let targetX, .run) = current.rimAction,
+               (targetX >= position.x) == (cursor.x <= bodyCentre.x) { return false }
             perch = current
         case .wary(let ctx):
             perch = ctx.perch

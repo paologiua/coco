@@ -1,5 +1,33 @@
 import AppKit
 
+/// Which file it is, whatever it is called and wherever on its volume it has gone.
+struct FileIdentity: Codable, Equatable, Sendable {
+    let volume: String
+    let number: UInt64
+
+    /// `nil` where the number may later belong to another file, as on some USB disks and shares.
+    init?(path: String) {
+        let values = try? URL(fileURLWithPath: path)
+            .resourceValues(forKeys: [.volumeUUIDStringKey, .volumeSupportsPersistentIDsKey])
+        var info = stat()
+        guard let volume = values?.volumeUUIDString, values?.volumeSupportsPersistentIDs == true,
+              lstat(path, &info) == 0 else { return nil }
+        self.volume = volume
+        number = info.st_ino
+    }
+
+    /// Where the file is now, on the volume that holds `neighbour`. Not if it is in the Trash.
+    func path(onVolumeOf neighbour: String) -> String? {
+        var disk = statfs()
+        guard statfs(neighbour, &disk) == 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard fsgetpath(&buffer, buffer.count, &disk.f_fsid, number) > 0 else { return nil }
+        let path = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let isTrashed = path.contains("/.Trash/") || path.contains("/.Trashes/")
+        return !isTrashed && FileIdentity(path: path) == self ? path : nil
+    }
+}
+
 /// Files Coco is looking after. Only where they are: while she has them nothing is copied, moved
 /// or opened, and letting go of the packet leaves them exactly where they were.
 struct Packet: Codable, Equatable, Sendable {
@@ -8,10 +36,14 @@ struct Packet: Codable, Equatable, Sendable {
         let bookmark: Data?
         /// Where it was when she took it, for when there is no bookmark or it fails.
         let path: String
+        /// Tells it from another file that has taken its old name. A bookmark does not: it goes
+        /// by the path first. `nil` in packets saved before there was one.
+        let identity: FileIdentity?
 
         init(url: URL) {
             bookmark = try? url.bookmarkData()
             path = url.standardizedFileURL.path
+            identity = FileIdentity(path: path)
         }
 
         var name: String { (path as NSString).lastPathComponent }
@@ -21,6 +53,24 @@ struct Packet: Codable, Equatable, Sendable {
         /// Only ever asked when the human reaches for the packet. At launch it could raise a
         /// question from macOS about a protected folder, out of nowhere.
         func locate() -> URL? {
+            guard let found = resolve() else { return nil }
+            guard let identity, let other = FileIdentity(path: found.path), other != identity,
+                  other.volume == identity.volume,
+                  let own = identity.path(onVolumeOf: found.path)
+            // Many applications save by putting a new file in the old one's place. Then the
+            // old one is gone, and what stands at its path is still the human's file.
+            else { return found }
+            return URL(fileURLWithPath: own)
+        }
+
+        func isSameFile(as new: Item) -> Bool {
+            guard let here = locate() else { return false }
+            if let mine = FileIdentity(path: here.path), let its = new.identity { return mine == its }
+            return here.resolvingSymlinksInPath().path
+                == URL(fileURLWithPath: new.path).resolvingSymlinksInPath().path
+        }
+
+        private func resolve() -> URL? {
             var stale = false
             if let bookmark,
                let url = try? URL(resolvingBookmarkData: bookmark,
@@ -46,11 +96,28 @@ struct Packet: Codable, Equatable, Sendable {
     mutating func add(_ files: [URL]) {
         for file in files where file.isFileURL {
             let item = Item(url: file)
-            if !items.contains(where: { $0.path == item.path }) { items.append(item) }
+            if !items.contains(where: { $0.isSameFile(as: item) }) { items.append(item) }
         }
     }
 
-    func locate() -> [URL] { items.compactMap { $0.locate() } }
+    /// Takes out what has been handed over. `nil` once there is nothing left.
+    func removing(_ gone: [Item]) -> Packet? {
+        var rest = self
+        rest.items.removeAll { gone.contains($0) }
+        return rest.items.isEmpty ? nil : rest
+    }
+
+    struct Found: Equatable {
+        let item: Item
+        let url: URL
+    }
+
+    /// The files that are still there, each with the item it was found from.
+    func find() -> [Found] {
+        items.compactMap { item in item.locate().map { Found(item: item, url: $0) } }
+    }
+
+    func locate() -> [URL] { find().map(\.url) }
 }
 
 /// How the packet looks, and where it hangs from her beak.

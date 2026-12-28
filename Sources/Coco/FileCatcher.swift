@@ -55,6 +55,8 @@ final class FileCatcher {
     private let panel: NSPanel
     private let view = CatcherView()
     private static let patch = 40.0
+    /// The box a file can be dropped in, as of the last update.
+    private var bird = CGRect.zero
 
     /// Whether she would take files now.
     var canTake: (() -> Bool)?
@@ -84,6 +86,16 @@ final class FileCatcher {
         view.registerForDraggedTypes([.fileURL])
         view.offer = { [weak self] info in self?.offer(info) ?? [] }
         view.drop = { [weak self] info in self?.drop(info) ?? false }
+        // The next tick would be soon enough for her, but not for a quick click in the same place.
+        _ = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            MainActor.assumeIsolated { self?.buttonCameUp() }
+        }
+    }
+
+    /// The patch goes at once. A file being dropped on her still needs the window.
+    func buttonCameUp() {
+        guard !isFileComing, !isReturning else { return }
+        panel.ignoresMouseEvents = true
     }
 
     /// `bird` is the box a file can be dropped in; `reach` how far from it a drag is looked at.
@@ -92,6 +104,7 @@ final class FileCatcher {
         if !panel.isVisible { panel.orderFrontRegardless() }
         sensor.update(buttonDown: buttonDown, mouse: mouse, mine: mine)
         isReturning = returning
+        self.bird = bird
         if returning { place(bird); return }
         switch sensor.phase {
         case .file:
@@ -118,12 +131,26 @@ final class FileCatcher {
 
     private func offer(_ info: NSDraggingInfo) -> NSDragOperation {
         if isReturning { return Self.operation(allowedBy: info.draggingSourceOperationMask) }
+        return answer(ofFiles: info.draggingPasteboard.canReadObject(
+                          forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]),
+                      at: panel.convertPoint(toScreen: info.draggingLocation),
+                      allowed: info.draggingSourceOperationMask)
+    }
+
+    /// Only what is over her is for her. Until the window has moved there it is still the patch
+    /// under the pointer, over whatever the file is really meant for.
+    func answer(ofFiles: Bool, at pointer: CGPoint, allowed: NSDragOperation) -> NSDragOperation {
         let wasFile = isFileComing
-        sensor.sawDrag(ofFiles: info.draggingPasteboard.canReadObject(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]))
-        // The first time it is only the patch under the pointer, which may be nowhere near her.
-        guard wasFile, isFileComing, canTake?() == true else { return [] }
-        return Self.operation(allowedBy: info.draggingSourceOperationMask)
+        sensor.sawDrag(ofFiles: ofFiles)
+        if isFileComing, !wasFile {
+            // Not from inside the drag's own call, and not as late as the next tick.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isFileComing else { return }
+                self.place(self.bird)
+            }
+        }
+        guard isFileComing, bird.contains(pointer), canTake?() == true else { return [] }
+        return Self.operation(allowedBy: allowed)
     }
 
     /// Copy first, for the plus it puts on the pointer: that is how the human knows she will

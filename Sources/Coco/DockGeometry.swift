@@ -57,6 +57,16 @@ enum DockGeometry {
         return (lastSeen.height * tile / lastSeen.tile).rounded()
     }
 
+    static var processID: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier
+    }
+
+    /// By its process: the owner's name is in the system's language.
+    static func isDock(_ window: [String: Any], processID: pid_t?) -> Bool {
+        guard let processID else { return window[kCGWindowOwnerName as String] as? String == "Dock" }
+        return window[kCGWindowOwnerPID as String] as? Int == Int(processID)
+    }
+
     static func read() -> Reading {
         let screens = NSScreen.screens
         guard let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first,
@@ -69,6 +79,7 @@ enum DockGeometry {
         let tile = getTileSize.flatMap { tileSize(fraction: Double($0())) }
         let reading = interpret(
             windows: windows,
+            dockID: processID,
             reported: getRect == nil ? nil : quartz,
             primaryHeight: primary.frame.height,
             screens: screens.map { (frame: $0.frame, visible: $0.visibleFrame) },
@@ -81,11 +92,11 @@ enum DockGeometry {
     }
 
     /// The decision on its own, so it can be tested without a Dock.
-    static func interpret(windows: [[String: Any]], reported: CGRect?, primaryHeight: Double,
+    static func interpret(windows: [[String: Any]], dockID: pid_t?, reported: CGRect?, primaryHeight: Double,
                           screens: [(frame: CGRect, visible: CGRect)],
                           lastHeight: Double) -> Reading {
         var hosts: [CGRect] = []
-        for info in windows where info[kCGWindowOwnerName as String] as? String == "Dock" {
+        for info in windows where isDock(info, processID: dockID) {
             guard let layer = info[kCGWindowLayer as String] as? Int, layer >= 20,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)

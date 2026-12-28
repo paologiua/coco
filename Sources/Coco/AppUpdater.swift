@@ -353,8 +353,7 @@ final class AppUpdater {
                 try Self.verifyVersion(info["CFBundleShortVersionString"] as? String,
                                        matches: expectedVersion)
 
-                // Confirm the downloaded bundle passes strict signature validation.
-                guard Self.runProcess("/usr/bin/codesign", ["--verify", "--strict", extractedApp.path]) == 0 else {
+                guard Self.isSignedByUs(extractedApp) else {
                     throw UpdateError.invalidSignature
                 }
 
@@ -450,6 +449,17 @@ final class AppUpdater {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// SHA-1 of the certificate every release is signed with, the same as in `build-app.sh`.
+    /// Whoever has this version accepts no other: a new certificate must first be let in by a
+    /// release signed with this one.
+    nonisolated static let signer = "3EDBB2BBB901C6108B3AF55844324993E63E9825"
+
+    /// Intact, and signed by us. Intact alone is true of anybody's signature.
+    nonisolated static func isSignedByUs(_ app: URL) -> Bool {
+        runProcess("/usr/bin/codesign", ["--verify", "--strict",
+                                         "-R=certificate leaf = H\"\(signer)\"", app.path]) == 0
     }
 
     nonisolated private static func runProcess(_ path: String, _ arguments: [String]) -> Int32 {
