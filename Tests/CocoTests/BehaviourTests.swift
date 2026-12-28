@@ -2438,6 +2438,29 @@ struct BehaviourTests {
         #expect(driver.behaviour == .walking || driver.behaviour == .flying)
     }
 
+    @Test func aClickNeverShowsHerStruggling() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)))
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen)))
+        driver.stay(for: 60)
+        driver.beginDrag()
+        for _ in 0..<10 {
+            #expect(!driver.frame.name.hasPrefix("struggle"))
+            driver.tick(dt: 0.05, now: now, cursor: driver.bodyCentre, screen: screen)
+        }
+        driver.acceptPetting()
+        #expect(!driver.frame.name.hasPrefix("struggle"))
+
+        // Carried off, she does, and moving on does not restart the clip.
+        driver.beginDrag()
+        driver.dragged(to: CGPoint(x: 410, y: 300))
+        let first = driver.frame.name
+        #expect(first.hasPrefix("struggle"))
+        driver.tick(dt: 0.08, now: now, cursor: driver.bodyCentre, screen: screen)
+        driver.dragged(to: CGPoint(x: 420, y: 300))
+        #expect(driver.frame.name.hasPrefix("struggle"))
+        #expect(driver.frame.name != first)
+    }
+
     @Test func pettedPastHerLimitOnAPerchSheAlwaysTakesOff() throws {
         // Repeated because the bug was a 40% roll.
         for _ in 0..<25 {

@@ -244,6 +244,8 @@ final class BehaviourDriver {
         /// Saved across `beginDrag()` so a quick petting click on a perched bird returns her
         /// to her window edge instead of stranding her in mid-air.
         var perchBeforeDrag: ActivePerch?
+        /// The hand has really moved her. Until then the press may still be a pet.
+        var isCarried = false
     }
 
     private struct AirCatchFlourish {
@@ -2559,6 +2561,7 @@ final class BehaviourDriver {
     // MARK: - Centralized Transitions
 
     private func transition(to next: State) {
+        let wasAirborne = isAirborne
         let wasAirborneFlight: Bool
         switch state {
         case .flying, .spaceEntry, .perchingApproach:
@@ -2624,7 +2627,9 @@ final class BehaviourDriver {
             }
 
         case .dragged:
-            animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
+            // She struggles once she is carried, not at the press: see `dragged(to:)`.
+            // Until then her wings keep beating in the air, and on her feet she holds still.
+            if !wasAirborne { animator.play(.still(animator.frame)) }
 
         case .sleeping(let ctx):
             if ctx.arrived {
@@ -2724,6 +2729,10 @@ final class BehaviourDriver {
     /// Moved by the hand.
     func dragged(to point: CGPoint) {
         if case .dragged(var ctx) = state {
+            if !ctx.isCarried {
+                animator.play(Clip(frames: sprites.struggle, fps: 14, loops: true))
+            }
+            ctx.isCarried = true
             ctx.perchBeforeDrag = nil
             state = .dragged(ctx)
         }
