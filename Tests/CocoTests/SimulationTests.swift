@@ -553,6 +553,13 @@ struct SimulationTests {
         #expect(!again(false, true, .notRegistered))
     }
 
+    @Test func aLoginItemWaitingForApprovalIsStillWanted() {
+        #expect(LoginItem.isWanted(true, status: .requiresApproval))
+        #expect(!LoginItem.isWanted(false, status: .requiresApproval))
+        #expect(!LoginItem.isWanted(true, status: .notRegistered))
+        #expect(LoginItem.isWanted(false, status: .enabled))
+    }
+
     @Test func everyUnreadableStateFileIsKept() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("coco-corrupt-\(UUID().uuidString)")

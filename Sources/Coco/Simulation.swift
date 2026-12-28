@@ -444,6 +444,7 @@ final class Simulation {
         state.launchAtLogin = isOn
         state.loginItemVersion = version
     }
+    func setUpdateProblem(_ problem: UpdateProblem?) { state.updateProblem = problem }
     func markChangelogSeen() { state.changelogSeen = Changelog.edition }
     func setScale(_ scale: Int) { state.scale = scale }
     func setHidden(_ hidden: Bool) {

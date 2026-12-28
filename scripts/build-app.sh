@@ -21,6 +21,26 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$ROOT/dist/$APP_NAME.app"
 
+# A tag made by publishing on GitHub is not here until it is fetched, and without it the
+# version below can come out lower than what is already out there.
+FETCHED=true
+GIT_TERMINAL_PROMPT=0 git fetch --quiet --tags origin 2>/dev/null || FETCHED=false
+[ "$FETCHED" = true ] || echo "warning: could not fetch the tags, the version may be too low"
+
+if [ "$MAKE_ZIP" = true ]; then
+  # Friends only ever receive a zip whose version is above the last release.
+  [ "$FETCHED" = true ] || { echo "FATAL: a release needs the tags from GitHub"; exit 1; }
+  [[ "${COCO_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || { echo "FATAL: say which version to release, e.g. COCO_VERSION=1.2.0 $0 --zip"; exit 1; }
+  [ -z "$(git status --porcelain)" ] || { echo "FATAL: commit everything before a release"; exit 1; }
+  LAST="$(git tag -l 'v[0-9]*' | sed -nE 's/^v([0-9]+\.[0-9]+(\.[0-9]+)?)$/\1/p' | sort -V | tail -1)"
+  if [ -n "$LAST" ] && { [ "$LAST" = "$COCO_VERSION" ] \
+      || [ "$(printf '%s\n' "$LAST" "$COCO_VERSION" | sort -V | tail -1)" != "$COCO_VERSION" ]; }; then
+    echo "FATAL: $COCO_VERSION is not above the last release, $LAST"
+    exit 1
+  fi
+fi
+
 if [ -n "${COCO_VERSION:-}" ]; then
   VERSION="$COCO_VERSION"
 else

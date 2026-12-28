@@ -140,6 +140,9 @@ struct SavedState: Codable {
     /// new. Missing from the files of everyone who had her before there was one.
     var changelogSeen: Int? = nil
 
+    /// The last update that could not be installed. Optional for backwards compatibility.
+    var updateProblem: UpdateProblem? = nil
+
     static let defaultFocusDurationMinutes = 25
     static let focusDurationPresets = [5, 10, 15, 20, 25, 30, 45, 50, 60]
 

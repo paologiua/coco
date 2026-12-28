@@ -8,6 +8,13 @@ enum LoginItem {
         // `.requiresApproval` is the human's switch in System Settings, turned off.
         wanted && isNewVersion && status != .enabled && status != .requiresApproval
     }
+
+    /// Whether she is still meant to start at login. An update can cost her the approval, and
+    /// macOS reports that exactly like the human's switch: the wish is kept, and Settings
+    /// says what is missing.
+    static func isWanted(_ wanted: Bool, status: SMAppService.Status) -> Bool {
+        status == .enabled || (wanted && status == .requiresApproval)
+    }
 }
 
 /// Coco's settings.
@@ -30,26 +37,34 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let callsCheck = NSButton(checkboxWithTitle: "Keep still while the camera is on",
                                       target: nil, action: nil)
     private let loginCheck = NSButton(checkboxWithTitle: "Start Coco when I log in", target: nil, action: nil)
+    private let approvalLabel = NSTextField(labelWithString: "Needs approval in System Settings")
+    private let approvalButton = NSButton(title: "Open", target: nil, action: nil)
+    private var approvalRow: NSStackView?
+    private var wantsLogin = false
     private let updateModePopup = NSPopUpButton()
     private let checkUpdatesButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
     private let versionLabel = NSTextField(labelWithString: "")
     private let updateStatusLabel = NSTextField(labelWithString: "")
+    private let updateProblemLabel = NSTextField(labelWithString: "")
     private let startOverButton = NSButton(title: "Start Over…", target: nil, action: nil)
 
-    var isVisible: Bool { window?.isVisible ?? false }
+    /// Being used, not merely left open behind other windows.
+    var isInUse: Bool { NSApp.isActive && (window?.isKeyWindow ?? false) }
 
     /// Called with the new state so the app can persist it and react.
-    var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
+    var onChange: ((_ month: Int?, _ day: Int?,
                     _ scale: Int, _ updateMode: UpdateMode, _ focusDurationMinutes: Int,
                     _ spaceSwitchBehavior: SpaceSwitchBehavior,
                     _ dancesToMusic: Bool, _ quietDuringCalls: Bool,
                     _ plumage: Plumage) -> Void)?
+    /// Called only when the login box itself is used. The other settings say nothing about it.
+    var onLaunchAtLoginChange: ((Bool) -> Void)?
     /// Called when the user clicks "Check for Updates…".
     var onCheckForUpdates: (() -> Void)?
     /// Called once the human has confirmed that Coco should start over.
     var onStartOver: (() -> Void)?
 
-    func show(month: Int?, day: Int?, scale: Int,
+    func show(month: Int?, day: Int?, launchAtLogin: Bool, scale: Int,
               updateMode: UpdateMode,
               focusDurationMinutes: Int,
               spaceSwitchBehavior: SpaceSwitchBehavior,
@@ -67,6 +82,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         spaceSwitchPopup.selectItem(at: SpaceSwitchBehavior.allCases.firstIndex(of: spaceSwitchBehavior) ?? 0)
         musicCheck.state = dancesToMusic ? .on : .off
         callsCheck.state = quietDuringCalls ? .on : .off
+        wantsLogin = launchAtLogin
         showLoginStatus()
         updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
         versionLabel.stringValue = "Version \(version)"
@@ -82,6 +98,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         updateStatusLabel.stringValue = text
         updateStatusLabel.isHidden = text.isEmpty
         checkUpdatesButton.isEnabled = !checking
+    }
+
+    /// The one place that says an update could not be installed. Nil takes it away.
+    func setUpdateProblem(_ text: String?) {
+        updateProblemLabel.stringValue = text ?? ""
+        updateProblemLabel.isHidden = text == nil
     }
 
     private func build() {
@@ -133,6 +155,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         loginCheck.target = self
         loginCheck.action = #selector(loginChanged)
+        approvalLabel.font = .systemFont(ofSize: 11)
+        approvalLabel.textColor = .secondaryLabelColor
+        approvalButton.bezelStyle = .rounded
+        approvalButton.controlSize = .small
+        approvalButton.target = self
+        approvalButton.action = #selector(openLoginItems)
+        let approvalRow = NSStackView(views: [approvalLabel, approvalButton])
+        approvalRow.spacing = 8
+        approvalRow.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+        self.approvalRow = approvalRow
 
         updateModePopup.addItems(withTitles: [
             "Automatic",
@@ -159,6 +191,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         updateStatusLabel.maximumNumberOfLines = 2
         updateStatusLabel.isHidden = true
 
+        updateProblemLabel.font = .systemFont(ofSize: 11)
+        updateProblemLabel.textColor = .systemRed
+        updateProblemLabel.lineBreakMode = .byWordWrapping
+        updateProblemLabel.maximumNumberOfLines = 3
+        updateProblemLabel.preferredMaxLayoutWidth = 380
+        updateProblemLabel.isHidden = updateProblemLabel.stringValue.isEmpty
+
         startOverButton.bezelStyle = .rounded
         startOverButton.target = self
         startOverButton.action = #selector(startOverClicked)
@@ -179,10 +218,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         content.addArrangedSubview(musicCheck)
         content.addArrangedSubview(callsCheck)
         content.addArrangedSubview(loginCheck)
+        content.addArrangedSubview(approvalRow)
         content.addArrangedSubview(updateRule)
         content.addArrangedSubview(updatesRow)
         content.addArrangedSubview(checkRow)
         content.addArrangedSubview(updateStatusLabel)
+        content.addArrangedSubview(updateProblemLabel)
         content.addArrangedSubview(resetRule)
         content.addArrangedSubview(startOverButton)
         content.addArrangedSubview(resetNote)
@@ -264,15 +305,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Only the box itself registers or unregisters her: any other setting leaves alone what
     /// the human may have chosen in System Settings.
     @objc private func loginChanged() {
-        applyLaunchAtLogin(loginCheck.state == .on)
+        let wanted = loginCheck.state == .on
+        applyLaunchAtLogin(wanted)
+        wantsLogin = LoginItem.isWanted(wanted, status: SMAppService.mainApp.status)
         showLoginStatus()
-        changed()
+        onLaunchAtLoginChange?(wantsLogin)
     }
 
-    /// The box says what macOS will do, not what was last asked of it.
+    /// The box says what macOS will do, not what was last asked of it. Asked for but not
+    /// approved, it stays on and says what is missing.
     private func showLoginStatus() {
-        loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let status = SMAppService.mainApp.status
+        loginCheck.state = LoginItem.isWanted(wantsLogin, status: status) ? .on : .off
+        approvalRow?.isHidden = !(wantsLogin && status == .requiresApproval)
     }
+
+    @objc private func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
 
     /// The human may be back from System Settings.
     func windowDidBecomeKey(_ notification: Notification) { showLoginStatus() }
@@ -288,7 +336,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let spaceBehavior = SpaceSwitchBehavior.allCases[spaceIndex]
         onChange?(isSet ? month : nil,
                   isSet ? dayPopup.indexOfSelectedItem + 1 : nil,
-                  loginCheck.state == .on,
                   // One size now: she is stored at the size she is shown at, so there
                   // is nothing to multiply and nothing to choose between.
                   1,
@@ -313,7 +360,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 try SMAppService.mainApp.register()
                 if SMAppService.mainApp.status == .requiresApproval { askForApproval() }
             } else {
-                guard SMAppService.mainApp.status == .enabled else { return }
+                guard [.enabled, .requiresApproval].contains(SMAppService.mainApp.status) else { return }
                 try SMAppService.mainApp.unregister()
             }
         } catch {

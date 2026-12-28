@@ -163,7 +163,11 @@ struct UpdaterTests {
 
     /// Runs the real swap script on scratch folders, with `open` replaced by a stub that
     /// records how it was called.
-    private func runSwap(prepare: (_ apps: URL, _ staging: URL) throws -> Void)
+    ///
+    /// `newOneStarts` is whether the stub says, as the new Coco would, that she has started.
+    /// `old` stands in for the Coco being replaced: one that has already quit, if not given.
+    private func runSwap(newOneStarts: Bool = true, openFails: Bool = false, old: Process? = nil,
+                         prepare: (_ apps: URL, _ staging: URL) throws -> Void)
         throws -> (apps: URL, opened: String, cleanUp: () -> Void) {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("coco-swap-\(UUID().uuidString)")
@@ -174,21 +178,28 @@ struct UpdaterTests {
         }
         try Data("old".utf8).write(to: apps.appendingPathComponent("Coco.app/version"))
         let stub = bin.appendingPathComponent("open")
-        try Data("#!/bin/sh\necho \"$@\" >> '\(log.path)'\n".utf8).write(to: stub)
+        try Data("""
+        #!/bin/sh
+        echo "$@" >> '\(log.path)'
+        [ "$1" = -n ] || exit 0
+        \(openFails ? "exit 1" : "")
+        \(newOneStarts ? "touch \"$5\"" : "")
+        """.utf8).write(to: stub)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
         try prepare(apps, staging)
 
-        // A process that has already exited, standing in for the Coco being replaced.
-        let gone = Process()
-        gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-        try gone.run()
-        gone.waitUntilExit()
+        let gone = old ?? Process()
+        if old == nil {
+            gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            try gone.run()
+            gone.waitUntilExit()
+        }
 
         let sh = Process()
         sh.executableURL = URL(fileURLWithPath: "/bin/sh")
         sh.arguments = ["-c", AppUpdater.swapScript, "coco-updater", String(gone.processIdentifier),
                         apps.appendingPathComponent("Coco.app").path,
-                        staging.appendingPathComponent("Coco.app").path, staging.path, "1.1.0"]
+                        staging.appendingPathComponent("Coco.app").path, staging.path, "1.1.0", "3", "5"]
         sh.environment = ["PATH": "\(bin.path):/usr/bin:/bin"]
         sh.standardError = FileHandle.nullDevice
         try sh.run()
@@ -204,13 +215,132 @@ struct UpdaterTests {
         try? String(contentsOf: apps.appendingPathComponent("Coco.app/version"), encoding: .utf8)
     }
 
-    @Test func aSuccessfulSwapOpensTheNewBundle() throws {
-        let run = try runSwap { _, staging in
-            let app = staging.appendingPathComponent("Coco.app")
-            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-            try Data("new".utf8).write(to: app.appendingPathComponent("version"))
+    private func stageNewBundle(in staging: URL) throws {
+        let app = staging.appendingPathComponent("Coco.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: app.appendingPathComponent("version"))
+    }
+
+    private func contents(of apps: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: apps.path).sorted()
+    }
+
+    @Test func aNewCocoThatDoesNotStartGivesWayToTheOldOne() throws {
+        for openFails in [true, false] {
+            let run = try runSwap(newOneStarts: false, openFails: openFails) { _, staging in
+                try stageNewBundle(in: staging)
+            }
+            defer { run.cleanUp() }
+            #expect(installedVersion(in: run.apps) == "old")
+            #expect(run.opened.contains("--update-failed 1.1.0"))
+            #expect(try contents(of: run.apps) == ["Coco.app"])
         }
+    }
+
+    @Test func aCocoThatWillNotQuitIsKilledAndReplaced() throws {
+        let stubborn = Process()
+        stubborn.executableURL = URL(fileURLWithPath: "/bin/sh")
+        stubborn.arguments = ["-c", "trap '' TERM; while :; do sleep 0.1; done"]
+        try stubborn.run()
+        defer { if stubborn.isRunning { kill(stubborn.processIdentifier, SIGKILL) } }
+        let run = try runSwap(old: stubborn) { _, staging in try stageNewBundle(in: staging) }
         defer { run.cleanUp() }
+        stubborn.waitUntilExit()
+        #expect(stubborn.terminationStatus == SIGKILL)
+        #expect(installedVersion(in: run.apps) == "new")
+    }
+
+    @Test func aLeftoverThatCannotBeDeletedDoesNotBlockTheUpdate() throws {
+        let fm = FileManager.default
+        var stuck: [URL] = []
+        let run = try runSwap { apps, staging in
+            try stageNewBundle(in: staging)
+            for name in ["Coco.app.old", ".Coco.app.old-1-1"] {
+                let folder = apps.appendingPathComponent(name)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data().write(to: folder.appendingPathComponent("file"))
+                try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+                stuck.append(folder)
+            }
+        }
+        defer {
+            for folder in stuck { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+            run.cleanUp()
+        }
+        #expect(installedVersion(in: run.apps) == "new")
+        #expect(!run.opened.contains(AppUpdater.failedUpdateFlag))
+    }
+
+    @MainActor
+    @Test func theNewCocoSaysThatSheHasStarted() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("coco-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let updater = AppUpdater(arguments: ["Coco", AppUpdater.startedFlag, file.path])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        updater.confirmStarted()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aReleaseThisMacCannotRunIsRejected() throws {
+        let mac = OperatingSystemVersion(majorVersion: 26, minorVersion: 3, patchVersion: 0)
+        for fine in [nil, "14.0", "26", "26.0", "26.3", "26.3.0"] {
+            try AppUpdater.verifyMinimumSystem(fine, running: mac)
+        }
+        for tooNew in ["26.3.1", "26.4", "27", "27.0"] {
+            #expect(throws: UpdateError.self) { try AppUpdater.verifyMinimumSystem(tooNew, running: mac) }
+        }
+    }
+
+    @Test func whereCocoCannotBeReplacedIsKnownBeforeDownloading() throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("coco-place-\(UUID().uuidString)")
+        let app = folder.appendingPathComponent("Coco.app")
+        try fm.createDirectory(at: app, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? fm.removeItem(at: folder)
+        }
+        func problem(_ url: URL) -> String? { AppUpdater.locationProblem(of: url)?.errorDescription }
+        #expect(problem(app) == nil)
+        #expect(problem(folder.appendingPathComponent("Gone.app")) == UpdateError.movedWhileOpen.errorDescription)
+        #expect(problem(URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/d/Coco.app"))
+                == UpdateError.mustMoveToApplications.errorDescription)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        #expect(problem(app) == UpdateError.mustMoveToApplications.errorDescription)
+    }
+
+    @Test func aCheckIsDueUntilOneSucceedsAndAgainTwelveHoursLater() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(AppUpdater.isCheckDue(last: nil, now: now))
+        #expect(!AppUpdater.isCheckDue(last: now - 3600, now: now))
+        #expect(AppUpdater.isCheckDue(last: now - 12 * 3600, now: now))
+        #expect(AppUpdater.isCheckDue(last: now + 3600, now: now), "the clock was set back")
+    }
+
+    @Test func aFailedUpdateIsRememberedUntilItIsSettled() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let failed = AppVersion(major: 1, minor: 2, patch: 0), newer = AppVersion(major: 1, minor: 2, patch: 1)
+        let problem = UpdateProblem(version: failed, error: UpdateError.checksumMismatch, now: now)
+        #expect(problem.holdsBack(failed, now: now + 3600))
+        #expect(!problem.holdsBack(failed, now: now + 13 * 3600))
+        #expect(!problem.holdsBack(newer, now: now), "a newer release may well work")
+        #expect(!problem.isSettled(by: AppVersion(major: 1, minor: 1, patch: 0)))
+        #expect(problem.isSettled(by: failed) && problem.isSettled(by: newer))
+        let dropped = UpdateProblem(version: failed, error: URLError(.networkConnectionLost), now: now)
+        #expect(!dropped.holdsBack(failed, now: now))
+
+        var state = SavedState.fresh(now: now)
+        state.updateProblem = problem
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        encoder.dateEncodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .iso8601
+        #expect(try decoder.decode(SavedState.self, from: encoder.encode(state)).updateProblem == problem)
+    }
+
+    @Test func aSuccessfulSwapOpensTheNewBundle() throws {
+        let run = try runSwap { _, staging in try stageNewBundle(in: staging) }
+        defer { run.cleanUp() }
+        #expect(try contents(of: run.apps) == ["Coco.app"])
         #expect(installedVersion(in: run.apps) == "new")
         #expect(run.opened.contains("-n"))
         #expect(!run.opened.contains(AppUpdater.failedUpdateFlag))
