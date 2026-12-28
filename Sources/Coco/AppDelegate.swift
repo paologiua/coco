@@ -80,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let windowObserver = WindowObserver()
     private let spaceTracker = SpaceTracker()
     private var isDragging = false
+    private let fileCatcher = FileCatcher()
+    /// How long the cursor has been by her while she has a packet. She waits for a hand that
+    /// is coming for it, not for one that is simply resting there.
+    private var secondsNearPacket = 0.0
     private var ticks = 0
     private var runningHz = AppDelegate.awakeHz
     private var scale = AppDelegate.defaultScale
@@ -240,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func addPauseReason(_ reason: PauseReason) {
+        fileCatcher.hide()
         let wasPaused = !pauseReasons.isEmpty
         pauseReasons.insert(reason)
         guard !wasPaused else { return }
@@ -362,6 +367,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onPress = { [weak self] in self?.beginDrag() }
         view.onDragTo = { [weak self] location in self?.dragTo(location) }
         view.onRelease = { [weak self] wasClick in self?.endDrag(wasClick: wasClick) }
+        fileCatcher.canTake = { [weak self] in self?.canTakeFiles ?? false }
+        fileCatcher.onFiles = { [weak self] files in self?.take(files) }
+        fileCatcher.onReturn = { [weak self] in self?.view.cameBack = true }
+        view.filesToHandOver = { [weak self] in self?.filesToHandOver() ?? [] }
+        view.onPacketClick = { [weak self] in self?.showPacket() }
+        // She forgets about the files, which stay where they are.
+        view.onPacketDismissed = { [weak self] in self?.setPacket(nil) }
+        view.onHandedOver = { [weak self] taken in if taken { self?.setPacket(nil) } }
         panel.contentView = view
 
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? lastVisibleFrame
@@ -369,6 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                             y: screen.minY + 10)
         driver = BehaviourDriver(sim: sim, sprites: sprites,
                                  canvasSize: panel.frame.size, scale: Double(renderScale), start: start)
+        driver.isCarrying = sim.packet != nil
         driver.onWaryAlert = { [weak self] in
             guard let self else { return }
             self.particles.emit(.wary, at: self.emissionPoint)
@@ -1174,6 +1188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         driver.availablePerches = windowObserver.refreshIfNeeded(now: now, mode: observerMode)
         updateInteraction(dt: dt, screen: screen)
+        updateAttention(dt: dt)
         driver.tick(dt: dt, now: now, cursor: NSEvent.mouseLocation,
                     screen: interactionKind == nil ? currentHabitat() : screen)
         if driver.isAirborne { sim.spendFlightEnergy(seconds: dt) }
@@ -1192,6 +1207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if view.sprite?.name != driver.frame.name { view.sprite = driver.frame }
         view.facingRight = driver.facingRight
+        view.packetRect = driver.packetRect
 
         let origin = driver.displayPosition
         if origin != panel.frame.origin { panel.setFrameOrigin(origin) }
@@ -1335,7 +1351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// click-through while an interaction prop like food, hoop, or berry is active so she
     /// never steals clicks meant for feeding or tossing).
     private func updateClickThrough() {
-        guard !isDragging else { return }
+        guard !isDragging, !view.isHandingOver else { return }
         if interactionKind != nil {
             panel.ignoresMouseEvents = true
             return
@@ -1344,6 +1360,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let frame = panel.frame
         guard frame.contains(mouse) else {
             panel.ignoresMouseEvents = true
+            return
+        }
+        // A drag is for the catcher, which lies over her.
+        if fileCatcher.isWatching {
+            panel.ignoresMouseEvents = true
+            return
+        }
+        if view.isOnPacket(CGPoint(x: mouse.x - frame.minX, y: frame.maxY - mouse.y)) {
+            panel.ignoresMouseEvents = false
             return
         }
         let s = renderScale
@@ -1357,6 +1382,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A little slack around her outline. Hitting the exact pixel of a thin tail or
         // a foot is a game of its own, and the window is invisible either way.
         panel.ignoresMouseEvents = !(view.sprite?.isOpaque(x: x, y: y, slack: 3) ?? false)
+    }
+
+    // MARK: - Packet
+
+    /// Asleep, away or in a game there is nobody to hold it out to.
+    private var canTakeFiles: Bool { sim.canBeAsked && interactionKind == nil && !isDragging }
+
+    private static let offeringDistance = 320.0
+    private static let reachingDistance = 170.0
+    private static let reachingPatience = 10.0
+
+    /// She keeps still for a file on its way to her, and for a hand coming for the one she has.
+    private func updateAttention(dt: Double) {
+        let mouse = NSEvent.mouseLocation, bird = driver.bodyCentre
+        // The whole of her, wings and air included: a file is dropped on a bird, not a pixel.
+        let buttonDown = NSEvent.pressedMouseButtons & 1 != 0
+        view.waitForAnswer(dt: dt, buttonDown: buttonDown)
+        fileCatcher.update(buttonDown: buttonDown, mouse: mouse,
+                           bird: CGRect(x: bird.x - 85, y: bird.y - 75, width: 170, height: 150),
+                           reach: Self.offeringDistance, mine: isDragging || view.isHandingOver,
+                           returning: view.isHandingOver)
+        let distance = hypot(mouse.x - bird.x, mouse.y - bird.y)
+        let isReaching = driver.isCarrying && distance < Self.reachingDistance
+        secondsNearPacket = isReaching ? secondsNearPacket + dt : 0
+        let isOffering = fileCatcher.isFileComing && canTakeFiles && distance < Self.offeringDistance
+        let attends = isOffering || view.isHandingOver
+            || (isReaching && secondsNearPacket < Self.reachingPatience)
+        driver.attentionPoint = attends && interactionKind == nil ? mouse : nil
+    }
+
+    private func setPacket(_ packet: Packet?) {
+        sim.packet = packet
+        driver.isCarrying = packet != nil
+        view.packetRect = driver.packetRect
+        store.save(sim.state)
+    }
+
+    private let folderAccess = FolderAccess()
+
+    /// Files macOS does not let her pass on are shown in Finder instead, to be taken there.
+    private func filesToHandOver() -> [URL] {
+        let files = locatePacket()
+        guard !files.isEmpty else { return [] }
+        let allowed = folderAccess.allows(files, within: 0.3)
+        if allowed == false {
+            particles.stagger(.refused, count: 2, at: emissionPoint)
+            NSWorkspace.shared.activateFileViewerSelecting(files)
+        }
+        return allowed == true ? files : []
+    }
+
+    private func take(_ files: [URL]) {
+        // Asked now, while it is plain what for, rather than when they want the file back.
+        _ = folderAccess.allows(files, within: 0)
+        if var packet = sim.packet {
+            packet.add(files)
+            setPacket(packet)
+        } else if let packet = Packet(files: files) {
+            setPacket(packet)
+        }
+        particles.stagger(.note, count: 2, at: emissionPoint)
+    }
+
+    /// The files that are still there. If none is, she has nothing to give and says so.
+    private func locatePacket() -> [URL] {
+        let files = sim.packet?.locate() ?? []
+        if files.isEmpty, sim.packet != nil {
+            particles.stagger(.refused, count: 2, at: emissionPoint)
+            setPacket(nil)
+        }
+        return files
+    }
+
+    private func showPacket() {
+        let files = locatePacket()
+        if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
     }
 
     private func showMood() {

@@ -577,6 +577,14 @@ final class BehaviourDriver {
 
     // MARK: - Output
 
+    /// Where the packet goes in the frame on show, in canvas pixels, facing right.
+    var packetRect: CGRect? {
+        guard isCarrying else { return nil }
+        let base = animator.frame
+        return PacketArt.rect(hat: sprites.hats?.anchors[base.name], drawn: base.drawnBounds,
+                              onGround: behaviour == .sleeping || PacketArt.isEating(base.name))
+    }
+
     var frame: Sprite {
         let base = animator.frame
         // She keeps her hat on while she sleeps (both automatic holiday hats and hats
@@ -839,6 +847,12 @@ final class BehaviourDriver {
         if isWatchingForToss {
             tickWatchingForToss(dt: stepDt, cursor: cursor, screen: screen)
             return
+        }
+
+        // Priority 5c: A file held out to her, or a hand coming for the one she has.
+        if let attentionPoint {
+            cursorIsWelcome = true
+            if attend(to: attentionPoint, in: screen) { return }
         }
 
         // Priority 6: Cursor proximity — immediate startle or worried anticipation.
@@ -1792,7 +1806,7 @@ final class BehaviourDriver {
 
         // Schedule occasional organic micro-movements while perched.
         if simTime >= perch.nextMicroActionAt {
-            if !sprites.perchNibble.isEmpty,
+            if !isCarrying, !sprites.perchNibble.isEmpty,
                simTime >= nextCornerNibbleAt,
                perch.leaveAt - simTime >= 4.0,
                Double.random(in: 0...1) < moodCornerNibbleChance,
@@ -1809,7 +1823,7 @@ final class BehaviourDriver {
                 return
             }
             // Hungry, she looks for crumbs wherever she is standing.
-            if sim.isHungry, !sprites.peck.isEmpty, simTime >= nextForageAt,
+            if !isCarrying, sim.isHungry, !sprites.peck.isEmpty, simTime >= nextForageAt,
                Double.random(in: 0...1) < 0.24 {
                 nextForageAt = simTime + Double.random(in: 16...32)
                 perch.microAction = .foraging
@@ -1822,7 +1836,7 @@ final class BehaviourDriver {
                 return
             }
             let roll = Double.random(in: 0...1)
-            if roll < 0.34, !sprites.perchPreen.isEmpty {
+            if roll < 0.34, !isCarrying, !sprites.perchPreen.isEmpty {
                 perch.microAction = .preening
                 state = .perched(perch)
                 playPreenClip()
@@ -2217,7 +2231,7 @@ final class BehaviourDriver {
         }
 
         // Hungry foraging peck on the floor: visibly looks for crumbs when hunger is low.
-        if sim.isHungry, !sprites.peck.isEmpty, simTime >= nextForageAt,
+        if !isCarrying, sim.isHungry, !sprites.peck.isEmpty, simTime >= nextForageAt,
            Double.random(in: 0...1) < 0.24 {
             nextForageAt = simTime + Double.random(in: 16...32)
             startRestingMicroAction(.foraging)
@@ -2225,7 +2239,7 @@ final class BehaviourDriver {
         }
 
         // Occasional ground preening (reuses perch_preen sprites, which share the floor anchor).
-        if sim.mood != .sad, !sprites.perchPreen.isEmpty, simTime >= nextGroundPreenAt,
+        if !isCarrying, sim.mood != .sad, !sprites.perchPreen.isEmpty, simTime >= nextGroundPreenAt,
            Double.random(in: 0...1) < 0.20 {
             nextGroundPreenAt = simTime + Double.random(in: 18...40)
             startRestingMicroAction(.preening)
@@ -2945,7 +2959,7 @@ final class BehaviourDriver {
         nextFocusMicroActionAt = simTime + Double.random(in: 35...75)
         guard !isDrowsy else { return nil }
         var pool: [(action: IdleMicroAction, weight: Double)] = []
-        if !sprites.perchPreen.isEmpty { pool.append((.preening, 0.45)) }
+        if !isCarrying, !sprites.perchPreen.isEmpty { pool.append((.preening, 0.45)) }
         if !sprites.stretch.isEmpty { pool.append((.stretching, 0.35)) }
         if !sprites.fluff.isEmpty, sim.mood != .sad, simTime >= nextFluffAt { pool.append((.fluffing, 0.20)) }
         let total = pool.reduce(0) { $0 + $1.weight }
@@ -2981,6 +2995,50 @@ final class BehaviourDriver {
 
     /// Snap Coco's feet squarely onto the visible floor before playing a grounded reaction.
     func snapToFloor(in screen: NSRect) { position.y = floorY(in: screen) }
+
+    /// She has a packet in her beak: nothing that needs it, or that turns her head away.
+    var isCarrying = false
+    /// Someone is holding a file out to her, or reaching for the packet: she keeps still and
+    /// watches, instead of taking fright.
+    var attentionPoint: CGPoint?
+
+    /// False if she is in the middle of something that has to finish by itself.
+    private func attend(to point: CGPoint, in screen: NSRect) -> Bool {
+        switch state {
+        case .resting(var ctx):
+            if ctx.microAction != nil { return false }
+            if !canHover(in: screen), landIfUnsupported(in: screen) { return true }
+            ctx.restUntil = simTime + 1
+            state = .resting(ctx)
+        case .walking:
+            transitionToResting(duration: 1)
+        case .flying(let ctx) where ctx.startledUntil == nil && !ctx.forFocusCelebration && canHover(in: screen):
+            transitionToResting(duration: 1)
+        case .wary(let ctx):
+            if let perch = ctx.perch {
+                resumePerchedAfterInterruption(perch, in: screen, fallIfLost: true)
+                return true
+            }
+            transitionToResting(duration: 1)
+        case .perched(var perch):
+            guard perch.microAction == nil,
+                  validateActivePerch(perch, allowCornerEdge: perch.rimAction != nil) != nil
+            else { return false }
+            if perch.rimAction != nil {
+                guard case .walking = perch.rimAction else { return false }
+                resumePerchedAfterInterruption(perch, in: screen, fallIfLost: true)
+                return true
+            }
+            perch.leaveAt = max(perch.leaveAt, simTime + 2)
+            perch.nextMicroActionAt = max(perch.nextMicroActionAt, simTime + 1)
+            state = .perched(perch)
+        default:
+            return false
+        }
+        // Not when it is right over her: she would turn back and forth.
+        if abs(point.x - bodyCentre.x) > 12 { face(toward: point.x) }
+        return true
+    }
 
     /// The hand that has just fed or petted her is welcome.
     func welcomeCursor() { cursorIsWelcome = true }

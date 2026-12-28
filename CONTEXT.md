@@ -69,6 +69,21 @@ the air, where she also pauses, always well up: never just short of what is belo
 She may fly past the Dock but never stops below its top. If it appears while she is on the Ground,
 awake or asleep, she flies off.
 
+## Packet
+
+Files Coco looks after: the human drops them on her, she carries them in her beak wherever she goes,
+and they are dragged back out of it. The Packet is only a **reference**. While she
+has them the originals are never copied, moved, opened or deleted, and are still found after being renamed or moved. There is
+one Packet; more files dropped on her go into the same one. It survives a restart.
+
+Taking a file back is like dragging it from a Finder window: on the same disk it is moved. From
+Downloads, Desktop and Documents this needs macOS's permission for the folder, asked when the file is
+given to her. Without it, dragging the Packet shows the file in Finder instead.
+
+Letting go of the Packet, with a double or right click on it, forgets the reference and nothing else. A file held out to
+her, or a hand coming for the Packet, does not startle her. While she carries it she does not preen,
+nibble or look for crumbs; she puts it down beside her to eat and to sleep.
+
 ## Nap and Deep Sleep
 
 Two different sleeps, distinguished by what wakes her.

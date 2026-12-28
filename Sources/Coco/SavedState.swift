@@ -96,6 +96,9 @@ struct SavedState: Codable {
         spaceSwitchBehavior ?? .stayFixed
     }
 
+    /// The files she is looking after, if any. Optional for backwards compatibility.
+    var packet: Packet? = nil
+
     static let defaultFocusDurationMinutes = 25
     static let focusDurationPresets = [5, 10, 15, 20, 25, 30, 45, 50, 60]
 

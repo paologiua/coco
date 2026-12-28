@@ -2919,6 +2919,53 @@ struct BehaviourTests {
         }
     }
 
+    @Test func sheWaitsForAFileHeldOutToHerInsteadOfTakingFright() throws {
+        for ledge in [nil] + ledges.map(Optional.some) {
+            for _ in 0..<10 {
+                let driver: BehaviourDriver
+                if let ledge { driver = try perched(on: ledge) } else {
+                    driver = try grounded(Simulation(state: .fresh(now: now)))
+                    driver.moveTo(CGPoint(x: 400, y: 0))
+                }
+                // Wherever she was heading, she stops for it.
+                run(driver, seconds: 6) { driver.behaviour == .perched || driver.behaviour == .resting }
+                guard !driver.isAirborne else { continue }
+                var hand = CGPoint(x: driver.bodyCentre.x + 300, y: driver.bodyCentre.y)
+                for _ in 0..<200 {
+                    hand.x = max(hand.x - 4, driver.bodyCentre.x)
+                    driver.attentionPoint = hand
+                    driver.tick(dt: 0.05, now: now, cursor: hand, screen: screen)
+                }
+                #expect(!driver.isAirborne && driver.behaviour != .wary)
+                #expect(hypot(driver.bodyCentre.x - hand.x, driver.bodyCentre.y - hand.y) < 40)
+            }
+        }
+    }
+
+    @Test func withAPacketInHerBeakSheDoesNothingThatNeedsIt() throws {
+        for ledge in [nil] + ledges.map(Optional.some) {
+            for _ in 0..<5 {
+                let driver: BehaviourDriver
+                if let ledge { driver = try perched(on: ledge, hunger: 25) } else {
+                    var state = SavedState.fresh(now: now)
+                    state.needs.hunger = 25
+                    driver = try makeDriver(Simulation(state: state), withPerchPreen: true)
+                }
+                #expect(driver.packetRect == nil)
+                driver.isCarrying = true
+                run(driver, seconds: 400) {
+                    let frame = driver.frame.name
+                    guard !["peck", "perch_preen", "perch_nibble"].contains(where: frame.hasPrefix) else {
+                        Issue.record("\(frame) with a packet")
+                        return false
+                    }
+                    return driver.packetRect != nil
+                }
+                #expect(driver.packetRect != nil)
+            }
+        }
+    }
+
     /// Ticket 13: that a sad Coco moves less is what reads from across the room.
     @Test func sadCocoChangesPlaceLessOften() throws {
         func moves(affection: Double) throws -> Int {

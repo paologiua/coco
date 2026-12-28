@@ -1,0 +1,207 @@
+import AppKit
+import Testing
+@testable import Coco
+
+@MainActor
+@Suite struct PacketTests {
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("coco-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func file(_ name: String, in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try Data("contents of \(name)".utf8).write(to: url)
+        return url
+    }
+
+    private func canonical(_ urls: [URL]) -> [String] { urls.map { $0.resolvingSymlinksInPath().path } }
+
+    @Test func sheKeepsOnlyAReferenceAndFindsAFileThatWasRenamed() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = try file("report.txt", in: folder)
+        let packet = try #require(Packet(files: [original]))
+        #expect(packet.items.map(\.name) == ["report.txt"])
+        #expect(try Data(contentsOf: original) == Data("contents of report.txt".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["report.txt"])
+
+        let moved = folder.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: original, to: moved)
+        #expect(canonical(packet.locate()) == canonical([moved]))
+
+        try FileManager.default.removeItem(at: moved)
+        #expect(packet.locate().isEmpty)
+    }
+
+    @Test func filesArePassedOnOnlyFromFoldersSheMayRead() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = try file("a.txt", in: folder)
+        #expect(FolderAccess().allows([kept], within: 5) == true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        #expect(FolderAccess().allows([kept], within: 5) == false)
+    }
+
+    @Test func theSameFileTwiceIsOneAndSomethingThatIsNoFileIsNone() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = try file("a.txt", in: folder), b = try file("b.txt", in: folder)
+        var packet = try #require(Packet(files: [a, a]))
+        #expect(packet.items.count == 1)
+        packet.add([b, a])
+        #expect(packet.items.map(\.name) == ["a.txt", "b.txt"])
+        #expect(packet.items.count == 2)
+        #expect(Packet(files: [URL(string: "https://example.com")!]) == nil)
+        // One of them goes missing: the other is still handed over.
+        try FileManager.default.removeItem(at: a)
+        #expect(canonical(packet.locate()) == canonical([b]))
+    }
+
+    @Test func thePacketSurvivesARestartAndAnOlderStateFileStillLoads() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = Store(directory: folder)
+        var state = SavedState.fresh()
+        store.save(state)
+        #expect(try !String(contentsOf: store.url, encoding: .utf8).contains("packet"))
+        #expect(store.load().packet == nil)
+
+        state.packet = Packet(files: [try file("a.txt", in: folder)])
+        store.save(state)
+        #expect(store.load().packet == state.packet)
+        #expect(state.startedOver().packet == nil)
+    }
+
+    @Test func onlyAFileBeingDraggedIsAFile() {
+        var sensor = FileDragSensor()
+        func see(_ down: Bool, _ x: Double, mine: Bool = false) -> FileDragSensor.Phase {
+            sensor.update(buttonDown: down, mouse: CGPoint(x: x, y: 0), mine: mine)
+            return sensor.phase
+        }
+        #expect(see(true, 0) == .pressed(at: .zero))
+        #expect(see(true, 3) == .pressed(at: .zero), "a click that wobbles")
+        #expect(see(true, 9) == .moving)
+        sensor.sawDrag(ofFiles: true)
+        #expect(see(true, 50) == .file)
+        #expect(see(false, 50) == .idle)
+
+        _ = see(true, 0); _ = see(true, 9)
+        sensor.sawDrag(ofFiles: false)
+        #expect(see(true, 50) == .dismissed, "text")
+        #expect(see(false, 50) == .idle)
+
+        // Carrying Coco herself, or taking the packet from her.
+        #expect(see(true, 0, mine: true) == .dismissed)
+        #expect(see(true, 50) == .dismissed)
+        sensor.sawDrag(ofFiles: true)
+        #expect(sensor.phase == .dismissed)
+    }
+
+    @Test func droppingOnHerNeverMovesTheOriginal() {
+        #expect(FileCatcher.operation(allowedBy: .every) == .copy)
+        #expect(FileCatcher.operation(allowedBy: [.link, .generic, .move]) == .generic)
+        #expect(FileCatcher.operation(allowedBy: [.move, .delete]) == [])
+    }
+
+    @Test func thePacketHangsByHerHeadAndNeverGoesThroughTheGround() throws {
+        let floor = Double(Canvas.height - Canvas.floorMargin)
+        func hat(_ x: Double, _ y: Double, _ rotation: Double) -> HatTransform {
+            HatTransform(visible: true, layer: .above, x: x, y: y, rotation: rotation, flipX: false,
+                         scaleX: 0.68, scaleY: 0.68, skewX: 0, clipBottom: 0)
+        }
+        let drawn = CGRect(x: 60, y: 70, width: 86, height: 72)
+        let upright = PacketArt.rect(hat: hat(130, 78, -14), drawn: drawn, onGround: false)
+        #expect(upright.minX > 130 && upright.minY > 90 && upright.maxY < floor)
+        #expect(PacketArt.rect(hat: hat(130, 130, 90), drawn: drawn, onGround: false).maxY <= floor)
+        #expect(PacketArt.rect(hat: nil, drawn: drawn, onGround: false).midX > 140)
+        #expect(Double(PacketArt.rect(hat: nil, drawn: drawn, onGround: true).maxY) == floor)
+        #expect(Set(PacketArt.rows.map(\.count)).count == 1)
+    }
+
+    /// The packet is hers to be taken from, on whichever side she faces, and only there.
+    @Test func theViewFindsThePacketOnTheSideSheFaces() {
+        let scale = 1.25
+        let view = SpriteView(frame: CGRect(x: 0, y: 0, width: 260, height: 261))
+        view.scale = scale
+        #expect(!view.isOnPacket(NSPoint(x: 200, y: 180)))
+        view.packetRect = CGRect(x: 140, y: 100, width: 22, height: 20)
+        let y = (110.0 + Double(Canvas.particleHeadroom)) * scale
+        let right = NSPoint(x: 151 * scale, y: y), left = NSPoint(x: (208 - 151) * scale, y: y)
+        #expect(view.isOnPacket(right) && !view.isOnPacket(left))
+        view.facingRight = false
+        #expect(view.isOnPacket(left) && !view.isOnPacket(right))
+    }
+
+    @MainActor
+    @Test func aDoubleOrRightClickDismissesThePacketAndASingleOneShowsIt() async throws {
+        let view = SpriteView(frame: CGRect(x: 0, y: 0, width: 260, height: 261))
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.scale = 1
+        view.packetRect = CGRect(x: 40, y: 40, width: 22, height: 20)
+        var shown = 0, dismissed = 0
+        view.onPacketClick = { shown += 1 }
+        view.onPacketDismissed = { dismissed += 1 }
+        let x = view.facingRight ? 50.0 : Double(Canvas.width) - 50
+        let place = view.convert(CGPoint(x: x, y: 50 + Double(Canvas.particleHeadroom)), to: nil)
+        func event(_ type: NSEvent.EventType, _ count: Int, at point: CGPoint? = nil) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point ?? place, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: count, pressure: 1))
+        }
+        func click(_ count: Int) throws {
+            view.mouseDown(with: try event(.leftMouseDown, count))
+            view.mouseUp(with: try event(.leftMouseUp, count))
+        }
+        let wait = Duration.seconds(NSEvent.doubleClickInterval + 0.2)
+
+        try click(1)
+        try click(2)
+        try await Task.sleep(for: wait)
+        #expect(shown == 0 && dismissed == 1)
+
+        try click(1)
+        try await Task.sleep(for: wait)
+        #expect(shown == 1 && dismissed == 1)
+
+        view.rightMouseDown(with: try event(.rightMouseDown, 1))
+        #expect(shown == 1 && dismissed == 2)
+    }
+
+    /// Dropped back on her, the drag ends as accepted, and yet the packet stays.
+    @MainActor
+    @Test func aPacketDroppedBackOnHerStays() {
+        let view = SpriteView(frame: CGRect(x: 0, y: 0, width: 260, height: 261))
+        var taken: [Bool] = []
+        view.onHandedOver = { taken.append($0) }
+        let session = NSDraggingSession()
+        #expect(view.draggingSession(session, sourceOperationMaskFor: .withinApplication) == .copy)
+        view.cameBack = true
+        view.draggingSession(session, endedAt: .zero, operation: .copy)
+        view.cameBack = false
+        view.draggingSession(session, endedAt: .zero, operation: .move)
+        view.draggingSession(session, endedAt: .zero, operation: [])
+        #expect(taken == [false, true, false])
+
+        let catcher = FileCatcher(), bird = CGRect(x: -5000, y: -5000, width: 170, height: 150)
+        catcher.update(buttonDown: true, mouse: .zero, bird: bird, reach: 320, mine: true, returning: true)
+        #expect(catcher.isReturning && !catcher.isFileComing)
+        catcher.update(buttonDown: false, mouse: .zero, bird: bird, reach: 320, mine: false)
+        #expect(!catcher.isReturning)
+        catcher.hide()
+    }
+
+    @MainActor
+    @Test func aHandedOverFileCarriesFindersOwnMark() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = try file("a b.txt", in: folder)
+        let item = SpriteView.pasteboardItem(for: kept)
+        #expect(item.string(forType: .fileURL) == kept.absoluteString)
+        #expect(item.string(forType: SpriteView.finderNode)?.hasPrefix("file:///.file/id=") == true)
+    }
+}

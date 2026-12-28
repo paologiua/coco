@@ -18,6 +18,12 @@ enum ActionOutcome: Equatable {
 /// only when handed an explicit date — which is what makes it testable.
 final class Simulation {
     private(set) var state: SavedState
+
+    /// The files she is looking after, if any.
+    var packet: Packet? {
+        get { state.packet }
+        set { state.packet = newValue }
+    }
     /// Ephemeral deadline for an active Focus session (not persisted across launches).
     private(set) var focusUntil: Date?
     private var focusCompletedPending = false

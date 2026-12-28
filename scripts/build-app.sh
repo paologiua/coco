@@ -119,17 +119,33 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSDownloadsFolderUsageDescription</key><string>Coco needs this to give you back files from this folder. She never opens or uploads them.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Coco needs this to give you back files from this folder. She never opens or uploads them.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Coco needs this to give you back files from this folder. She never opens or uploads them.</string>
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" > /dev/null
 
-# 8. Ad-hoc sign. No --deep (deprecated since macOS 13), no hardened runtime,
-#    no entitlements — none are needed and all of them cost trouble.
-codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
+# 8. Sign, always with the same self-signed certificate ("Coco Code Signing", in the login
+#    keychain). macOS ties the folders the human let Coco use to whoever signed her; signed
+#    ad hoc, every build is a stranger and they are asked again after each update. It need not
+#    be trusted on any Mac. Named by its SHA-1, so that a new one with the same name is noticed.
+#    No --deep (deprecated since macOS 13), no hardened runtime, no entitlements: none are
+#    needed and all of them cost trouble.
+SIGNER="3EDBB2BBB901C6108B3AF55844324993E63E9825"
+if ! security find-identity -p codesigning | grep -q "$SIGNER"; then
+  if [ "$MAKE_ZIP" = true ]; then
+    echo "FATAL: Coco's signing certificate is not in the keychain; a release must be signed with it"
+    exit 1
+  fi
+  echo "warning: no signing certificate, signing ad hoc; macOS will ask for folder access again"
+  SIGNER="-"
+fi
+codesign --force --sign "$SIGNER" --identifier "$BUNDLE_ID" "$APP"
 codesign --verify --strict "$APP"
 
 echo "built $APP"
-codesign -dvv "$APP" 2>&1 | grep -E "^(Identifier|Signature|TeamIdentifier)" || true
+codesign -dvv "$APP" 2>&1 | grep -E "^(Identifier|Authority|Signature|TeamIdentifier)" || true
 
 if [ "$MAKE_ZIP" = true ]; then
   ZIP="$ROOT/dist/${APP_NAME}-${VERSION}.zip"

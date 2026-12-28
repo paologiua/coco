@@ -185,7 +185,7 @@ enum UpdateError: LocalizedError, Sendable {
 
 /// Native macOS updater backed by public GitHub Releases (`paologiua/coco`).
 ///
-/// Zero third-party frameworks, compatible with ad-hoc code signing:
+/// Zero third-party frameworks, compatible with ad-hoc and self-signed code:
 /// - Queries `/releases/latest` over HTTPS via `URLSession`.
 /// - Verifies SHA-256 (when provided by GitHub), `CFBundleIdentifier`, and `codesign --verify --strict`.
 /// - Atomically swaps the running `.app` via a detached helper script with backup & rollback,
