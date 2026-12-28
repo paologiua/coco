@@ -37,7 +37,7 @@ Mood has four levels: **Happy**, **Content**, **Meh**, **Sad**. Sad is the floor
 Something the human does *to* Coco that raises a Need.
 
 - **Feed**, **Play**, **Toss Berry**, **Sleep** — invoked from the menubar.
-- **Petting** — invoked by clicking Coco directly; the only Action reachable without the menu.
+- **Petting** — invoked by clicking Coco directly (held down, she is picked up instead); the only Action reachable without the menu.
 
 An Action Coco does not currently want is **refused in character** — she turns her head
 away — never greyed out. That holds while there is a Coco on screen to do the refusing.

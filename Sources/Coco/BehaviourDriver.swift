@@ -244,7 +244,7 @@ final class BehaviourDriver {
         /// Saved across `beginDrag()` so a quick petting click on a perched bird returns her
         /// to her window edge instead of stranding her in mid-air.
         var perchBeforeDrag: ActivePerch?
-        /// The hand has really moved her. Until then the press may still be a pet.
+        /// The hand has moved her, or has held her long enough. Until then the press may still be a pet.
         var isCarried = false
     }
 

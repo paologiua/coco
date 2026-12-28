@@ -221,6 +221,30 @@ import Testing
         #expect(view.isOnPacket(left) && !view.isOnPacket(right))
     }
 
+    /// The packet is not in the way: a click is a pet, and a press that lasts picks her up.
+    @Test func aShortPressIsAClickAndALongOnePicksHerUp() async throws {
+        let view = SpriteView(frame: CGRect(x: 0, y: 0, width: 260, height: 261))
+        var carried = 0, releases: [Bool] = []
+        view.onDragTo = { _ in carried += 1 }
+        view.onRelease = { releases.append($0) }
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: 0, context: nil, eventNumber: 0,
+                                            clickCount: 1, pressure: 1))
+        }
+        let pastHold = Duration.seconds(SpriteView.holdDelay + 0.2)
+        view.mouseDown(with: try mouse(.leftMouseDown))
+        view.mouseUp(with: try mouse(.leftMouseUp))
+        try await Task.sleep(for: pastHold)
+        #expect(carried == 0 && releases == [true])
+
+        view.mouseDown(with: try mouse(.leftMouseDown))
+        try await Task.sleep(for: pastHold)
+        #expect(carried == 1, "picked up without moving the pointer")
+        view.mouseUp(with: try mouse(.leftMouseUp))
+        #expect(releases == [true, false])
+    }
+
     @MainActor
     @Test func aDoubleOrRightClickDismissesThePacketAndASingleOneShowsIt() async throws {
         let view = SpriteView(frame: CGRect(x: 0, y: 0, width: 260, height: 261))

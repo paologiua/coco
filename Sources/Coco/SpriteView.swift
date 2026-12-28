@@ -24,7 +24,7 @@ final class SpriteView: NSView {
     /// The mouse moved while held down, reported as an absolute screen location.
     /// Absolute, not a delta: a dropped event must not become permanent drift.
     var onDragTo: ((NSPoint) -> Void)?
-    /// The gesture ended. `wasClick` is true if the pointer never really moved.
+    /// The gesture ended. `wasClick` is true if it was short and the pointer never really moved.
     var onRelease: ((_ wasClick: Bool) -> Void)?
 
     /// The files to hand over when the packet is dragged out of her beak.
@@ -51,6 +51,10 @@ final class SpriteView: NSView {
     private var pressedPacket = false
     private var pressedAt: NSPoint?
     private var hasMoved = false
+    /// Turns a press that lasts into a drag, though the pointer is still.
+    private var pendingHold: DispatchWorkItem?
+    /// Longer than an unhurried click, short enough that she answers the hand.
+    static let holdDelay = 0.3
     /// Below this, a wobble during a click is not a drag.
     private static let dragThreshold: CGFloat = 3
 
@@ -138,6 +142,7 @@ final class SpriteView: NSView {
     // MARK: - Gestures
 
     override func mouseDown(with event: NSEvent) {
+        pendingHold?.cancel()
         pressedAt = NSEvent.mouseLocation
         hasMoved = false
         pressedPacket = isOnPacket(convert(event.locationInWindow, from: nil))
@@ -152,6 +157,13 @@ final class SpriteView: NSView {
             return
         }
         onPress?()
+        let hold = DispatchWorkItem { [weak self] in
+            guard let self, self.pressedAt != nil, !self.hasMoved else { return }
+            self.hasMoved = true
+            self.onDragTo?(NSEvent.mouseLocation)
+        }
+        pendingHold = hold
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdDelay, execute: hold)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -182,7 +194,8 @@ final class SpriteView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        // A press that never really moved is a pet, not a drag.
+        pendingHold?.cancel()
+        // A short press that never really moved is a pet, not a drag.
         if pressedPacket {
             if !hasMoved { clickedPacket(times: event.clickCount) }
         } else if pressedAt != nil {
