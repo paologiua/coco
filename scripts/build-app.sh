@@ -84,6 +84,8 @@ cp -R "$ROOT/Assets/Menubar" "$APP/Contents/Resources/Menubar"
 cp -R "$ROOT/Assets/UI" "$APP/Contents/Resources/UI"
 cp -R "$ROOT/Assets/Hatch" "$APP/Contents/Resources/Hatch"
 cp -R "$ROOT/Assets/LetterAnim" "$APP/Contents/Resources/LetterAnim"
+mkdir "$APP/Contents/Resources/Changelog"
+cp "$ROOT/Assets/Changelog/changelog.png" "$APP/Contents/Resources/Changelog/"
 # Plain text, not compiled in: the birthday message can be rewritten in later years
 # by editing this file inside the bundle, with no toolchain and no rebuild.
 

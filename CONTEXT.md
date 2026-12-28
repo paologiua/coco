@@ -121,6 +121,12 @@ now — she hatches out of an egg the first time, and hands over a letter on her
 
 A date the human configures; 29 February is kept on the 28th in years without one. On that day Coco enters **Party State**, which **overrides Mood entirely** — she is festive regardless of her Needs — and shows a personal message once, on the first launch of the day.
 
+## Changelog
+
+A card in Coco's own words, shown **once** after an update that has something to tell, and gone for good when
+it is closed. It waits while she is hidden or the screen is locked. A new Coco never shows it: nothing has changed for
+whoever meets her now.
+
 ## Party State
 
 The birthday appearance: the **Hat** worn over every frame, a festive resting animation, and confetti when she is clicked. It outranks every Mood but yields to sleep.

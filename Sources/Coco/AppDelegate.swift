@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var menuIcons: [String: (lit: NSImage, dim: NSImage)] = [:]
     private let particles = ParticleField()
     private let birthdayLetter = BirthdayLetter()
+    private let changelog = Changelog()
     private let hatching = Hatching()
     /// Until she is out of the egg there is no bird to answer: the panel stays off
     /// screen and every action is refused before it starts. Set the moment the hatching
@@ -161,6 +162,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sim.pause(at: launchNow)
         }
         startHatchingIfNeeded()
+
+        // Whoever meets her now has nothing to catch up on.
+        if !hasHatched {
+            sim.markChangelogSeen()
+            store.save(sim.state)
+        }
+        showChangelogIfNeeded()
+    }
+
+    /// Once after an update. Not while she is hidden or nobody can see the screen: it is
+    /// asked again when that ends. Only closing the card counts as having read it.
+    private func showChangelogIfNeeded() {
+        guard pauseReasons.isEmpty, !changelog.isOnScreen, Changelog.isNews(for: sim.state) else { return }
+        changelog.show(on: currentVisibleFrame()) { [weak self] in
+            guard let self else { return }
+            self.sim.markChangelogSeen()
+            self.store.save(self.sim.state)
+        }
     }
 
     /// Lock and display sleep are otherwise learned only from notifications, and one that
@@ -275,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if sim.spaceSwitchBehavior == .flyIn, panel.isVisible, !panel.isOnActiveSpace {
             handleActiveSpaceDidChange()
         }
+        showChangelogIfNeeded()
     }
 
     private func targetTickHz() -> Double {
@@ -943,6 +963,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interaction.finish()
         birthdayLetter.dismissInvitation()
         birthdayLetter.close()
+        changelog.hide()
         sim.setHidden(!sim.state.hidden)
         if sim.state.hidden {
             stopFocusUI(at: Date())
@@ -1061,7 +1082,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var canRunBackgroundUpdate: Bool {
         hasHatched && !isDragging && interactionKind == nil && !sim.isFocusing
             && !driver.isOnCall && !view.isHandingOver && !fileCatcher.isFileComing
-            && !birthdayLetter.isOnScreen && !settings.isVisible
+            && !birthdayLetter.isOnScreen && !changelog.isOnScreen && !settings.isVisible
     }
 
     private func checkForUpdates(userInitiated: Bool) {
