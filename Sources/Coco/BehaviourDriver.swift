@@ -2653,7 +2653,8 @@ final class BehaviourDriver {
     /// Without starting the wingbeat over if it is already going. Asked of the clip and not of
     /// the state she comes from: a landing cut short leaves her in the air in a still pose.
     private func keepWingsBeating() {
-        let isBeating = animator.clip.loops && animator.clip.frames.first?.name == sprites.fly.first?.name
+        // All of the frames: held still on the first one, she would glide down without moving.
+        let isBeating = animator.clip.loops && animator.clip.frames.map(\.name) == sprites.fly.map(\.name)
         if !isBeating { animator.play(Clip(frames: sprites.fly, fps: 12, loops: true)) }
     }
 

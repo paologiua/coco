@@ -772,6 +772,24 @@ struct BehaviourTests {
         #expect(driver.frame.name.hasPrefix("fly"))
     }
 
+    /// The release of the first press never arrived, and the second one holds her on the frame
+    /// she was on.
+    @Test func pressedTwiceInFlightSheStillBeatsHerWingsOnTheWayDown() throws {
+        let driver = try makeDriver(Simulation(state: .fresh(now: now)))
+        driver.flyIn(from: CGPoint(x: 300, y: 600), to: CGPoint(x: 300, y: 0))
+        try #require(driver.frame.name == "fly_0")
+        driver.beginDrag()
+        driver.beginDrag()
+        driver.settle(screen: screen)
+        var seen: Set<String> = []
+        for _ in 0..<20 {
+            tick(driver)
+            seen.insert(driver.frame.name)
+        }
+        #expect(driver.behaviour == .flying && driver.position.y < 600)
+        #expect(seen.count == 4, "gliding down on \(seen)")
+    }
+
     @Test func aWindowResizedFromOneSideAndThenTheOtherKeepsHer() throws {
         let driver = try perchedDriver(Simulation(state: .fresh(now: now)), on: window(42, x: 200...700, top: 400))
         driver.availablePerches = [window(42, x: 200...760, top: 400)]
