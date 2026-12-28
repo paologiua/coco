@@ -63,6 +63,8 @@ the air, where she also pauses, always well up: never just short of what is belo
 - A **Perch** is a ledge: the top edge of a window, or of the **Dock**. She sits, preens,
   strolls, hops, looks for crumbs and nibbles corners on both alike. A window that moves drops her; the Dock may widen under her
   as applications open, and she only leaves when she loses her footing.
+  She never flies from a Perch straight back to the same one: she goes to another, or stops elsewhere
+  first, in the air or on the Ground. With no other Perch she may also just stay longer.
 - The **Ground** is the bottom edge of the screen, and exists only where there is no Dock. The two
   stand in for each other: with a Dock she sits on it and never on the Ground, not even beside it.
 

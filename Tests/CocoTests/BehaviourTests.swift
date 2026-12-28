@@ -2552,6 +2552,42 @@ struct BehaviourTests {
         }
     }
 
+    @Test func sheNeverFliesFromALedgeStraightBackToTheSameOne() throws {
+        let dock = dockPerch(180...820)
+        let left = Perch(id: 11, frame: CGRect(x: 60, y: 200, width: 400, height: 250))
+        let right = Perch(id: 12, frame: CGRect(x: 540, y: 250, width: 400, height: 300))
+        for ledges in [[dock], [left], [left, dock], [left, right, dock]] {
+            let driver = try makeDriver(Simulation(state: .fresh(now: now)),
+                                        withPerchLand: true, withPerchNibble: true, withBudgieAnims: true)
+            driver.availablePerches = ledges
+            // The ledge she took off from, until she stops anywhere else.
+            var last: Double?, leftIt = false, moves = 0
+            run(driver, seconds: 6000) {
+                switch driver.behaviour {
+                case .perched:
+                    // Corner nibbling shakes her by a couple of points.
+                    let top = ledges.map { Double($0.frame.maxY) }
+                        .min { abs($0 - driver.position.y) < abs($1 - driver.position.y) }
+                    if leftIt, let last {
+                        moves += 1
+                        #expect(top != last, "straight back to the ledge at \(last)")
+                    }
+                    last = top
+                    leftIt = false
+                case .perchTakeoff:
+                    leftIt = true
+                case .resting:
+                    last = nil
+                    leftIt = false
+                default:
+                    break
+                }
+                return true
+            }
+            #expect((moves > 0) == (ledges.count > 1), "\(moves) moves between \(ledges.count) ledges")
+        }
+    }
+
     @Test func neverJustShortOfTheGroundSheComesDownToTheVeryEdge() throws {
         let driver = try makeDriver(Simulation(state: .fresh(now: now)))
         driver.moveTo(CGPoint(x: 400, y: BehaviourDriver.hoverHeight - 1))

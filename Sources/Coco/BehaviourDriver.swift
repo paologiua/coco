@@ -1178,8 +1178,9 @@ final class BehaviourDriver {
     }
 
     private func choosePerch(cursor: CGPoint, in screen: NSRect,
-                             preferFrontmost: Bool = false) -> PerchTarget? {
-        let all = usablePerchCandidates(in: screen)
+                             preferFrontmost: Bool = false,
+                             leaving: UInt32? = nil) -> PerchTarget? {
+        let all = usablePerchCandidates(in: screen).filter { $0.perch.id != leaving }
         let docks = all.filter { !$0.perch.isApplicationWindow }
         let windows = all.filter { $0.perch.isApplicationWindow }
         let wantsWindow = preferFrontmost || sim.cravesAffection
@@ -1223,24 +1224,31 @@ final class BehaviourDriver {
         case ledge(PerchTarget)
         case ground
         case air(CGPoint)
+        /// Where she already is, for another stay.
+        case here
     }
 
     /// The one decision about where to be, taken each time she is done with where she was.
-    private func nextPlace(cursor: CGPoint, in screen: NSRect) -> Place {
+    /// She never flies from a ledge straight back to the same one, `leaving`: with no other
+    /// to go to she stays on it, which keeps her time divided as `standingShare` says.
+    private func nextPlace(cursor: CGPoint, in screen: NSRect, leaving: UInt32? = nil) -> Place {
         guard isDrowsy || Double.random(in: 0...1) < Self.standingShare else {
             return .air(airTarget(in: screen))
         }
+        let ledges = usablePerchCandidates(in: screen).filter { $0.perch.id != leaving }
         if dock(in: screen) == nil {
-            let hasWindow = usablePerchCandidates(in: screen).contains { $0.perch.isApplicationWindow }
+            let hasWindow = ledges.contains { $0.perch.isApplicationWindow }
             let wantsWindow = isDrowsy || sim.cravesAffection
             if !hasWindow || (!wantsWindow && Double.random(in: 0...1) < Self.bottomShare) {
                 return .ground
             }
         }
+        if leaving != nil, ledges.isEmpty { return .here }
         if simTime >= nextPerchAllowedAt {
             // A spot can be turned down for being under the cursor or where she already is.
             for _ in 0..<6 {
-                if let ledge = choosePerch(cursor: cursor, in: screen, preferFrontmost: isDrowsy) {
+                if let ledge = choosePerch(cursor: cursor, in: screen, preferFrontmost: isDrowsy,
+                                           leaving: leaving) {
                     return .ledge(ledge)
                 }
             }
@@ -1793,13 +1801,16 @@ final class BehaviourDriver {
 
         // Voluntary departure once perch stay has elapsed.
         if simTime >= perch.leaveAt {
-            switch nextPlace(cursor: cursor, in: screen) {
+            switch nextPlace(cursor: cursor, in: screen, leaving: perch.id) {
             case .ledge(let ledge):
                 startPerchTakeoff(startled: false, in: screen, destination: ledge.landing, nextLedge: ledge)
             case .ground:
                 startPerchTakeoff(startled: false, in: screen)
             case .air(let point):
                 startPerchTakeoff(startled: false, in: screen, destination: point)
+            case .here:
+                perch.leaveAt = simTime + stayLength(Self.perchStay)
+                state = .perched(perch)
             }
             return
         }
@@ -2209,6 +2220,8 @@ final class BehaviourDriver {
                 flyTo(safeFloorTarget(in: screen))
             case .air(let point):
                 flyTo(point)
+            case .here:
+                transitionToResting()
             }
             return
         }
