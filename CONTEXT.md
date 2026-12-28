@@ -125,6 +125,15 @@ A date the human configures; 29 February is kept on the 28th in years without on
 
 The birthday appearance: the **Hat** worn over every frame, a festive resting animation, and confetti when she is clicked. It outranks every Mood but yields to sleep.
 
+## Plumage
+
+The colour of Coco's feathers: green, blue, violet, yellow or white. A new Coco gets one **at random**, and
+nobody knows which until she is out of the egg; the menu bar shows her green until then. Starting over is a new
+egg, so it draws again. A Coco from before there was a choice stays green. It can be changed in Settings at any time.
+
+Only the green one is drawn. The others are dyed from her Frames as they are shown, by hue: greens become the
+body, yellows the face and the edges of the wing feathers. Beak, feet, cheeks, eggshell and **Hat** keep their colours.
+
 ## Sprite, Frame, Hat
 
 A **Sprite** is one 192x144 image of Coco, drawn at one point per pixel — the size

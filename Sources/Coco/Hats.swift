@@ -120,6 +120,8 @@ final class HatWardrobe {
     let anchors: [String: HatTransform]
     private let images: [HatKind: NSImage]
     private var cache: [String: Sprite] = [:]
+    /// The colour the cached frames are in.
+    private var plumage = Plumage.green
 
     init(anchors: [String: HatTransform], images: [HatKind: NSImage]) {
         self.anchors = anchors
@@ -171,7 +173,11 @@ final class HatWardrobe {
 
     /// Returns a cached sprite with `hat` composited onto `base`, or `base` unchanged if
     /// the hat is hidden or missing for that frame.
-    func sprite(for base: Sprite, wearing hat: HatKind) -> Sprite {
+    func sprite(for base: Sprite, wearing hat: HatKind, plumage: Plumage = .green) -> Sprite {
+        if plumage != self.plumage {
+            self.plumage = plumage
+            cache = [:]
+        }
         let key = "\(base.name)_hat_\(hat.rawValue)"
         if let cached = cache[key] { return cached }
         guard let transform = anchors[base.name],

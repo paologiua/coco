@@ -23,6 +23,8 @@ final class ParticleField {
 
     private(set) var particles: [Particle] = []
     private var zzzClock = 0.0
+    /// The feathers she sheds are the colour of the ones she keeps.
+    var plumage = Plumage.green
     /// Points per particle pixel. They are marks beside her, not part of her, so they
     /// keep a coarser grain than she has: at her own one point per pixel a heart would
     /// be five points across and read as dirt on the screen.
@@ -97,7 +99,7 @@ final class ParticleField {
                                   age: 0,
                                   lifetime: spec.lifetime * Double.random(in: 0.8...1.2),
                                   kind: kind,
-                                  tint: spec.colour))
+                                  tint: kind == .feather ? plumage.dyed(spec.colour) : spec.colour))
     }
 
     /// Spray a small flurry of arcing window chips outward from Coco's beak while nibbling.

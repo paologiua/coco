@@ -96,6 +96,7 @@ final class BehaviourDriver {
     private let sim: Simulation
     private let animator: Animator
     let sprites: SpriteSet
+    private let dyed = DyedSprites()
     private let canvasSize: CGSize
     /// Points per stage pixel — needed to find her body's centre, which is not the
     /// window's centre: the window is taller than she is, to leave room for particles.
@@ -601,16 +602,18 @@ final class BehaviourDriver {
     }
 
     var frame: Sprite {
-        let base = animator.frame
+        let plumage = sim.state.effectivePlumage
+        // Dyed before the hat goes on, so that the hat keeps its own colours.
+        let base = dyed.sprite(for: animator.frame, in: plumage)
         // She keeps her hat on while she sleeps (both automatic holiday hats and hats
         // selected from the menu). Dynamic compositing from `HatWardrobe` places any hat
         // using `hat-anchors.json`; legacy baked `_hat` twins stay as a fallback.
         guard let activeHat = sim.activeHat(on: Date()) else { return base }
         if let hats = sprites.hats {
-            return hats.sprite(for: base, wearing: activeHat)
+            return hats.sprite(for: base, wearing: activeHat, plumage: plumage)
         }
         if activeHat == .party, let hatted = sprites.hatted[base.name] {
-            return hatted
+            return dyed.sprite(for: hatted, in: plumage)
         }
         return base
     }

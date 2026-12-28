@@ -456,6 +456,7 @@ final class Simulation {
     }
     func setDancesToMusic(_ on: Bool) { state.dancesToMusic = on }
     func setQuietDuringCalls(_ on: Bool) { state.quietDuringCalls = on }
+    func setPlumage(_ plumage: Plumage) { state.plumage = plumage }
     func setSpaceSwitchBehavior(_ behavior: SpaceSwitchBehavior) {
         state.spaceSwitchBehavior = behavior
     }

@@ -20,6 +20,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let monthPopup = NSPopUpButton()
     private let dayPopup = NSPopUpButton()
+    private let plumagePopup = NSPopUpButton()
+    private var plumageRow: NSStackView?
     private let focusDurationPopup = NSPopUpButton()
     private var focusDurationValues: [Int] = SavedState.focusDurationPresets
     private let spaceSwitchPopup = NSPopUpButton()
@@ -32,30 +34,35 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let checkUpdatesButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
     private let versionLabel = NSTextField(labelWithString: "")
     private let updateStatusLabel = NSTextField(labelWithString: "")
-    private let resetCheck = NSButton(checkboxWithTitle: "Start over next time Coco opens",
-                                      target: nil, action: nil)
+    private let startOverButton = NSButton(title: "Start Over…", target: nil, action: nil)
 
     var isVisible: Bool { window?.isVisible ?? false }
 
     /// Called with the new state so the app can persist it and react.
     var onChange: ((_ month: Int?, _ day: Int?, _ launchAtLogin: Bool,
-                    _ scale: Int, _ resetOnNextLaunch: Bool,
-                    _ updateMode: UpdateMode, _ focusDurationMinutes: Int,
+                    _ scale: Int, _ updateMode: UpdateMode, _ focusDurationMinutes: Int,
                     _ spaceSwitchBehavior: SpaceSwitchBehavior,
-                    _ dancesToMusic: Bool, _ quietDuringCalls: Bool) -> Void)?
+                    _ dancesToMusic: Bool, _ quietDuringCalls: Bool,
+                    _ plumage: Plumage) -> Void)?
     /// Called when the user clicks "Check for Updates…".
     var onCheckForUpdates: (() -> Void)?
+    /// Called once the human has confirmed that Coco should start over.
+    var onStartOver: (() -> Void)?
 
     func show(month: Int?, day: Int?, scale: Int,
-              resetOnNextLaunch: Bool, updateMode: UpdateMode,
+              updateMode: UpdateMode,
               focusDurationMinutes: Int,
               spaceSwitchBehavior: SpaceSwitchBehavior,
               dancesToMusic: Bool, quietDuringCalls: Bool,
+              plumage: Plumage, hasHatched: Bool,
               version: String) {
         if window == nil { build() }
         monthPopup.selectItem(at: month ?? 0)      // index 0 is "Not set"
         rebuildDays()
         if let day { dayPopup.selectItem(at: day - 1) }
+        plumagePopup.selectItem(at: Plumage.allCases.firstIndex(of: plumage) ?? 0)
+        // While she is in the egg her colour is still a surprise.
+        plumageRow?.isHidden = !hasHatched
         rebuildFocusDurations(selecting: focusDurationMinutes)
         spaceSwitchPopup.selectItem(at: SpaceSwitchBehavior.allCases.firstIndex(of: spaceSwitchBehavior) ?? 0)
         musicCheck.state = dancesToMusic ? .on : .off
@@ -63,7 +70,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         showLoginStatus()
         updateModePopup.selectItem(at: UpdateMode.allCases.firstIndex(of: updateMode) ?? 0)
         versionLabel.stringValue = "Version \(version)"
-        resetCheck.state = resetOnNextLaunch ? .on : .off
 
         // The app is .accessory, so it has to ask for activation explicitly — otherwise
         // the window appears behind whatever the human was using.
@@ -98,6 +104,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         let birthdayRow = NSStackView(views: [label("Birthday"), monthPopup, dayPopup])
         birthdayRow.spacing = 8
+
+        plumagePopup.addItems(withTitles: Plumage.allCases.map(\.displayName))
+        plumagePopup.target = self
+        plumagePopup.action = #selector(changed)
+        let plumageRow = NSStackView(views: [label("Feathers"), plumagePopup])
+        plumageRow.spacing = 8
+        self.plumageRow = plumageRow
 
         focusDurationPopup.target = self
         focusDurationPopup.action = #selector(changed)
@@ -146,11 +159,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         updateStatusLabel.maximumNumberOfLines = 2
         updateStatusLabel.isHidden = true
 
-        resetCheck.target = self
-        resetCheck.action = #selector(changed)
-        // Takes effect on the NEXT launch rather than now, on purpose: it is meant to
-        // be armed on the machine Coco is being given to, after she has been tested
-        // there, so that the first thing her owner sees is the egg and full bars.
+        startOverButton.bezelStyle = .rounded
+        startOverButton.target = self
+        startOverButton.action = #selector(startOverClicked)
         let resetNote = NSTextField(labelWithString:
             "Forgets everything and hatches again, with her bars full.")
         resetNote.font = .systemFont(ofSize: 11)
@@ -162,6 +173,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         resetRule.boxType = .separator
 
         content.addArrangedSubview(birthdayRow)
+        content.addArrangedSubview(plumageRow)
         content.addArrangedSubview(focusRow)
         content.addArrangedSubview(spaceSwitchRow)
         content.addArrangedSubview(musicCheck)
@@ -172,7 +184,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         content.addArrangedSubview(checkRow)
         content.addArrangedSubview(updateStatusLabel)
         content.addArrangedSubview(resetRule)
-        content.addArrangedSubview(resetCheck)
+        content.addArrangedSubview(startOverButton)
         content.addArrangedSubview(resetNote)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
@@ -236,6 +248,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         onCheckForUpdates?()
     }
 
+    @objc private func startOverClicked() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Start over with a new egg?"
+        alert.informativeText = "Coco will forget everything, including her settings, and restart. This cannot be undone. Files she is looking after stay where they are."
+        let confirm = alert.addButton(withTitle: "Start Over")
+        confirm.hasDestructiveAction = true
+        // Not on Return: this must be meant.
+        confirm.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { onStartOver?() }
+    }
+
     /// Only the box itself registers or unregisters her: any other setting leaves alone what
     /// the human may have chosen in System Settings.
     @objc private func loginChanged() {
@@ -267,12 +292,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                   // One size now: she is stored at the size she is shown at, so there
                   // is nothing to multiply and nothing to choose between.
                   1,
-                  resetCheck.state == .on,
                   mode,
                   focusMinutes,
                   spaceBehavior,
                   musicCheck.state == .on,
-                  callsCheck.state == .on)
+                  callsCheck.state == .on,
+                  Plumage.allCases[max(0, plumagePopup.indexOfSelectedItem)])
     }
 
     /// Verified to work with an ad-hoc signature — the API requires a valid signature,

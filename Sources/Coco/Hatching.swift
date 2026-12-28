@@ -19,6 +19,8 @@ final class Hatching {
     private var timer: Timer?
     private var frames: [NSImage] = []
     private var elapsed = 0.0
+    /// The colour of the bird in the egg. The shell is the same whichever it is.
+    var plumage = Plumage.green
     /// Points per canvas pixel, matching Coco's `renderScale` so every art pixel
     /// stays on the exact same 2.5pt (5 Retina device pixel) grid through handover.
     private var stageScale = Canvas.pointsPerPixel
@@ -59,6 +61,7 @@ final class Hatching {
         notice = nil
 
         frames = (0..<12).compactMap { Self.load(String(format: "hatch%02d", $0)) }
+            .map { plumage.dyed($0) }
         guard let first = frames.first else {
             finish(on: screen)
             return

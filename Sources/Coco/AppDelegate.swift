@@ -46,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sim: Simulation!
     private var driver: BehaviourDriver!
     private var sprites: BehaviourDriver.SpriteSet!
+    /// As drawn, in green.
+    private var moodArt: [Mood: NSImage] = [:]
+    /// In the colour she is.
     private var moodIcons: [String: NSImage] = [:]
 
     private var lastShownMood: Mood?
@@ -120,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sprites = set
 
-        // Armed from Settings last time: throw the state away and start again, so the
+        // "Start Over" was confirmed in Settings: throw the state away and start again, so the
         // first thing seen is the egg and a bird with full bars. Cleared as it is used,
         // and saved at once — a crash between here and the first autosave must not
         // leave it armed to wipe her again.
@@ -300,10 +303,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.view.facingRight = self.driver.facingRight
             self.view.display()
             self.sim.markFirstLaunchDone()
+            self.showPlumage()
             self.removePauseReason(.unhatched)
             self.store.save(self.sim.state)
             if !self.sim.state.hidden { self.showPanelForCurrentSpaceMode() }
         }
+        hatching.plumage = sim.state.effectivePlumage
         hatching.offer(on: screen, scale: Double(renderScale))
     }
 
@@ -432,8 +437,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                   let image = NSImage(contentsOf: url) else { continue }
             image.isTemplate = false
             image.size = NSSize(width: 22, height: 22)
-            moodIcons[mood.rawValue] = image
+            moodArt[mood] = image
         }
+        showPlumage()
 
         var needIcons: [String: NSImage] = [:]
         var needIconsDark: [String: NSImage] = [:]
@@ -497,15 +503,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Quit Coco", #selector(quit), key: "q"))
         statusItem.menu = menu
 
-        settings.onChange = { [weak self] month, day, launchAtLogin, scale, reset, updateMode, focusMinutes, spaceSwitchBehavior, dancesToMusic, quietDuringCalls in
+        settings.onChange = { [weak self] month, day, launchAtLogin, scale, updateMode, focusMinutes, spaceSwitchBehavior, dancesToMusic, quietDuringCalls, plumage in
             self?.applySettings(month: month, day: day, launchAtLogin: launchAtLogin,
-                                scale: scale, resetOnNextLaunch: reset,
+                                scale: scale,
                                 updateMode: updateMode,
                                 focusDurationMinutes: focusMinutes,
                                 spaceSwitchBehavior: spaceSwitchBehavior,
                                 dancesToMusic: dancesToMusic,
-                                quietDuringCalls: quietDuringCalls)
+                                quietDuringCalls: quietDuringCalls,
+                                plumage: plumage)
         }
+        settings.onStartOver = { [weak self] in self?.startOver() }
         settings.onCheckForUpdates = { [weak self] in
             self?.checkForUpdates(userInitiated: true)
         }
@@ -952,26 +960,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interaction.finish()
         settings.show(month: sim.state.birthdayMonth, day: sim.state.birthdayDay,
                       scale: scale,
-                      resetOnNextLaunch: sim.state.resetOnNextLaunch ?? false,
                       updateMode: sim.state.effectiveUpdateMode,
                       focusDurationMinutes: sim.focusDurationMinutes,
                       spaceSwitchBehavior: sim.spaceSwitchBehavior,
                       dancesToMusic: sim.state.effectiveDancesToMusic,
                       quietDuringCalls: sim.state.effectiveQuietDuringCalls,
+                      plumage: sim.state.effectivePlumage, hasHatched: hasHatched,
                       version: updater.currentVersion.description)
     }
 
     private func applySettings(month: Int?, day: Int?, launchAtLogin: Bool,
-                               scale newScale: Int, resetOnNextLaunch: Bool,
+                               scale newScale: Int,
                                updateMode: UpdateMode, focusDurationMinutes: Int,
                                spaceSwitchBehavior: SpaceSwitchBehavior,
-                               dancesToMusic: Bool, quietDuringCalls: Bool) {
+                               dancesToMusic: Bool, quietDuringCalls: Bool,
+                               plumage: Plumage) {
         sim.setBirthday(month: month, day: day)
         sim.setLaunchAtLogin(launchAtLogin)
-        sim.setResetOnNextLaunch(resetOnNextLaunch)
         sim.setFocusDurationMinutes(focusDurationMinutes)
         sim.setDancesToMusic(dancesToMusic)
         sim.setQuietDuringCalls(quietDuringCalls)
+        if sim.state.effectivePlumage != plumage {
+            sim.setPlumage(plumage)
+            showPlumage()
+            // The loop compares names, which are the same in every colour, and is stopped
+            // while she is paused.
+            view.sprite = driver.frame
+        }
         let modeChanged = sim.state.effectiveUpdateMode != updateMode
         sim.setUpdateMode(updateMode)
         if modeChanged { configureUpdateSchedule() }
@@ -990,6 +1005,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showPanelForCurrentSpaceMode()
         }
         store.save(sim.state)
+    }
+
+    /// Quit and come back as an egg. Confirmed by the human before it gets here.
+    private func startOver() {
+        sim.setResetOnNextLaunch(true)
+        store.save(sim.state)
+        do {
+            try Relaunch.afterQuitting()
+        } catch {
+            sim.setResetOnNextLaunch(false)
+            store.save(sim.state)
+            let alert = NSAlert()
+            alert.messageText = "Coco could not restart"
+            alert.informativeText = "\(error.localizedDescription)\n\nNothing has been changed."
+            alert.runModal()
+            return
+        }
+        NSApp.terminate(nil)
     }
 
     private func showPanelForCurrentSpaceMode() {
@@ -1504,6 +1537,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showPacket() {
         let files = locatePacket().map(\.url)
         if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
+    }
+
+    /// Everything drawn of her outside her own frames. Green until she hatches, so that the
+    /// menu bar does not give away what is in the egg.
+    private func showPlumage() {
+        let plumage = hasHatched ? sim.state.effectivePlumage : .green
+        particles.plumage = plumage
+        for (mood, art) in moodArt {
+            let icon = plumage.dyed(art, sparingSpecks: true)
+            icon.isTemplate = false
+            moodIcons[mood.rawValue] = icon
+        }
+        lastShownMood = nil
+        showMood()
     }
 
     private func showMood() {

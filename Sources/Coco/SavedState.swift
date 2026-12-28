@@ -64,9 +64,9 @@ struct SavedState: Codable {
     /// 14 September.
     static let defaultBirthday = (month: 9, day: 14)
 
-    /// Set from Settings. On the next launch the state is thrown away and rebuilt, so
-    /// she is new again: full bars, and the egg to hatch. It exists to hand the app over
-    /// — test it on the machine it is going to, then wipe the evidence.
+    /// Set by "Start Over" in Settings, just before Coco restarts. On the next launch the
+    /// state is thrown away and rebuilt, so she is new again: full bars, and the egg to
+    /// hatch. Done at launch so that nothing saved while quitting can undo it.
     var resetOnNextLaunch: Bool?
 
     /// Update preference (automatic / ask before updating / manual only). Optional for
@@ -115,6 +115,12 @@ struct SavedState: Codable {
     /// backwards compatibility.
     var loginItemVersion: String? = nil
 
+    /// The colour of her feathers, drawn at random for a new Coco. Missing from the files of
+    /// everyone who had her before there was a choice, and they keep the green one they know.
+    var plumage: Plumage? = nil
+
+    var effectivePlumage: Plumage { plumage ?? .green }
+
     static let defaultFocusDurationMinutes = 25
     static let focusDurationPresets = [5, 10, 15, 20, 25, 30, 45, 50, 60]
 
@@ -151,7 +157,8 @@ struct SavedState: Codable {
                    focusDurationMinutes: nil,
                    selectedHat: nil,
                    dismissedAutoHatEvent: nil,
-                   spaceSwitchBehavior: nil)
+                   spaceSwitchBehavior: nil,
+                   plumage: Plumage.allCases.randomElement())
     }
 }
 

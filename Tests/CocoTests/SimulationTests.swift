@@ -499,6 +499,25 @@ struct SimulationTests {
         #expect(state.resetOnNextLaunch == nil)
     }
 
+    @Test func sheIsOpenedAgainOnlyOnceSheHasQuit() throws {
+        let old = Process()
+        old.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        old.arguments = ["1"]
+        try old.run()
+        let helper = Process(), output = Pipe()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", Relaunch.script, "test", String(old.processIdentifier),
+                            "/Some Folder/Coco.app", "/bin/echo"]
+        helper.standardOutput = output
+        let start = Date()
+        try helper.run()
+        old.waitUntilExit()
+        helper.waitUntilExit()
+        #expect(Date().timeIntervalSince(start) > 0.9)
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(text == "/Some Folder/Coco.app\n")
+    }
+
     @Test func onlyAnUpdateRegistersTheLoginItemAgain() {
         func again(_ wanted: Bool, _ isNew: Bool, _ status: SMAppService.Status) -> Bool {
             LoginItem.shouldRegisterAgain(wanted: wanted, isNewVersion: isNew, status: status)
