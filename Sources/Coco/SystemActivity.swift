@@ -74,6 +74,25 @@ final class SystemActivity {
 
     // MARK: - CoreAudio
 
+    struct AudioProcess: Sendable {
+        let records: Bool
+        let plays: Bool
+        let bundleID: String?
+
+        init(records: Bool, plays: Bool, bundleID: String? = nil) {
+            self.records = records
+            self.plays = plays
+            self.bundleID = bundleID
+        }
+    }
+
+    /// Processes that keep a CoreAudio output stream open in silence, so they do not
+    /// count as music on their own.
+    nonisolated static let ignoredOutputBundleIDs: Set<String> = [
+        // iOS Simulator's system sound daemon holds output open while idle.
+        "systemsoundserver-simd",
+    ]
+
     /// Sound is going out and it is not a call: an application that is recording and playing
     /// at once is somebody talking, and she does not dance to that.
     nonisolated private static func isSoundPlaying() -> Bool {
@@ -82,16 +101,23 @@ final class SystemActivity {
               output != kAudioObjectUnknown,
               audioValue(output, kAudioDevicePropertyDeviceIsRunningSomewhere) == 1
         else { return false }
-        return isMusic(audioProcesses().map {
-            (records: audioValue($0, kAudioProcessPropertyIsRunningInput) == 1,
-             plays: audioValue($0, kAudioProcessPropertyIsRunningOutput) == 1)
+        return isMusic(audioProcesses().map { process in
+            let records = audioValue(process, kAudioProcessPropertyIsRunningInput) == 1
+            let plays = audioValue(process, kAudioProcessPropertyIsRunningOutput) == 1
+            let bundleID = plays ? audioString(process, kAudioProcessPropertyBundleID) : nil
+            return AudioProcess(records: records, plays: plays, bundleID: bundleID)
         })
     }
 
     /// Somebody has to be playing: a headset is one device both ways, and runs while it only
     /// records.
-    nonisolated static func isMusic(_ processes: [(records: Bool, plays: Bool)]) -> Bool {
-        processes.contains { $0.plays } && !processes.contains { $0.records && $0.plays }
+    nonisolated static func isMusic(_ processes: [AudioProcess]) -> Bool {
+        let playsMusic = processes.contains { process in
+            guard process.plays else { return false }
+            guard let id = process.bundleID else { return true }
+            return !ignoredOutputBundleIDs.contains(id)
+        }
+        return playsMusic && !processes.contains { $0.records && $0.plays }
     }
 
     nonisolated private static func audioAddress(
@@ -109,6 +135,17 @@ final class SystemActivity {
         guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
         else { return nil }
         return value
+    }
+
+    nonisolated private static func audioString(_ object: AudioObjectID,
+                                                _ selector: AudioObjectPropertySelector) -> String? {
+        var address = audioAddress(selector)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr,
+              let value
+        else { return nil }
+        return value.takeRetainedValue() as String
     }
 
     nonisolated private static func audioProcesses() -> [AudioObjectID] {

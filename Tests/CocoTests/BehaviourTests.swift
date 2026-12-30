@@ -3213,11 +3213,28 @@ struct BehaviourTests {
     // MARK: - Music and Calls
 
     @Test func recordingAloneIsNoMusicAndNeitherIsACall() {
-        #expect(SystemActivity.isMusic([(records: false, plays: true)]))
-        #expect(!SystemActivity.isMusic([(records: true, plays: false)]))
-        #expect(SystemActivity.isMusic([(records: true, plays: false), (records: false, plays: true)]))
-        #expect(!SystemActivity.isMusic([(records: true, plays: true), (records: false, plays: true)]))
+        typealias Proc = SystemActivity.AudioProcess
+        #expect(SystemActivity.isMusic([Proc(records: false, plays: true)]))
+        #expect(!SystemActivity.isMusic([Proc(records: true, plays: false)]))
+        #expect(SystemActivity.isMusic([Proc(records: true, plays: false), Proc(records: false, plays: true)]))
+        #expect(!SystemActivity.isMusic([Proc(records: true, plays: true), Proc(records: false, plays: true)]))
         #expect(!SystemActivity.isMusic([]))
+    }
+
+    @Test func ignoredSystemSoundDaemonsDoNotCountAsMusic() {
+        typealias Proc = SystemActivity.AudioProcess
+        let simd = Proc(records: false, plays: true, bundleID: "systemsoundserver-simd")
+        let spotify = Proc(records: false, plays: true, bundleID: "com.spotify.client")
+        let cliPlayer = Proc(records: false, plays: true, bundleID: nil)
+        let emptyBundle = Proc(records: false, plays: true, bundleID: "")
+        let call = Proc(records: true, plays: true, bundleID: "us.zoom.xos")
+
+        #expect(!SystemActivity.isMusic([simd]))
+        #expect(SystemActivity.isMusic([simd, spotify]))
+        #expect(SystemActivity.isMusic([simd, cliPlayer]))
+        #expect(SystemActivity.isMusic([emptyBundle]))
+        #expect(!SystemActivity.isMusic([simd, call]))
+        #expect(!SystemActivity.isMusic([simd, spotify, call]))
     }
 
     private var ledge: Perch { Perch(id: 21, frame: CGRect(x: 160, y: 200, width: 580, height: 250)) }
