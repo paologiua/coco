@@ -12,8 +12,8 @@ I'm a **companion**, not a chore: I never get sick, I'll never make you feel gui
 
 <table>
   <tr>
-    <td width="130" align="center" valign="middle">
-      <img src="docs/readme/sprite-hatch.png" alt="Coco hatching out of her egg" width="106">
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-hatch.png" alt="Coco hatching out of her egg" width="96">
     </td>
     <td valign="middle">
       The first time you open me, you won't see a bird fluttering around just yet — you'll find an egg waiting in the middle of your screen.<br>
@@ -30,143 +30,93 @@ I've picked up quite a few tricks along the way! Here's what I get up to:
 
 <table>
   <tr>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-walk.png" alt="Coco strolling around" width="82">
-          </td>
-          <td valign="middle">
-            <strong>I stroll wherever I please</strong><br>
-            I've discovered how comfy the Dock, window tops, and screen edges are. I preen, hop around, hunt for crumbs, and occasionally nibble on a window corner!
-          </td>
-        </tr>
-      </table>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-walk.png" alt="Coco strolling around" width="82">
     </td>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-packet.png" alt="Coco carrying a parcel in her beak" width="92">
-          </td>
-          <td valign="middle">
-            <strong>I carry files in my beak</strong><br>
-            Drop files onto me and I'll hold onto them while you switch windows or Spaces. When you need them, just drag them back out (double-click or right-click to let go). Promise: no bites — I never copy, open, or delete your originals.
-          </td>
-        </tr>
-      </table>
+    <td valign="middle">
+      <strong>I stroll wherever I please</strong><br>
+      I've discovered how comfy the Dock, window tops, and screen edges are. I preen, hop around, hunt for crumbs, and occasionally nibble on a window corner!
     </td>
   </tr>
   <tr>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-dance.png" alt="Coco dancing to music" width="84">
-          </td>
-          <td valign="middle">
-            <strong>I dance to your music</strong><br>
-            Ever since I discovered music, I can't sit still! The moment a song starts playing, I break into a little dance — no macOS permissions needed, and I'll sit out if you're on a voice call.
-          </td>
-        </tr>
-      </table>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-packet.png" alt="Coco carrying a parcel in her beak" width="92">
     </td>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-call.png" alt="Coco sitting politely during a video call" width="82">
-          </td>
-          <td valign="middle">
-            <strong>I behave on video calls</strong><br>
-            When your camera turns on, I strike a neat pose on a ledge and try not to flutter across everyone's screen. I'm a polite budgie, after all!
-          </td>
-        </tr>
-      </table>
+    <td valign="middle">
+      <strong>I carry files in my beak</strong><br>
+      Drop files onto me and I'll hold onto them while you switch windows or Spaces. When you need them, just drag them back out (double-click or right-click to let go). Promise: no bites — I never copy, open, or delete your originals.
     </td>
   </tr>
   <tr>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-berry.png" alt="Coco catching a berry mid-air" width="86">
-          </td>
-          <td valign="middle">
-            <strong>I catch berries mid-air</strong><br>
-            Pick <code>Toss Berry</code> from the menu and toss me up to three berries! I'll swoop in to catch them on the fly, and if one hits the floor, don't worry — I'll hop down and scoop it up.
-          </td>
-        </tr>
-      </table>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-dance.png" alt="Coco dancing to music" width="84">
     </td>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-hoop.png" alt="Coco flying through a golden hoop" width="94">
-          </td>
-          <td valign="middle">
-            <strong>I fly through hoops</strong><br>
-            Pick <code>Play</code> from the menu and hold the golden hoop steady wherever you like: I'll take a run-up and swoop right through it!
-          </td>
-        </tr>
-      </table>
+    <td valign="middle">
+      <strong>I dance to your music</strong><br>
+      Ever since I discovered music, I can't sit still! The moment a song starts playing, I break into a little dance — no macOS permissions needed, and I'll sit out if you're on a voice call.
     </td>
   </tr>
   <tr>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-focus.png" alt="Coco resting quietly in Focus mode" width="76">
-          </td>
-          <td valign="middle">
-            <strong>I keep you company while you work</strong><br>
-            Start <code>Focus</code> from the menu and kick off the timer! I'll perch quietly in a corner without distracting you, and when the countdown finishes, we celebrate together.
-          </td>
-        </tr>
-      </table>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-call.png" alt="Coco sitting politely during a video call" width="82">
     </td>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-pet.png" alt="Coco enjoying a pet" width="84">
-          </td>
-          <td valign="middle">
-            <strong>Pets &amp; lifts</strong><br>
-            Click me for a quick pet (just don't overdo it or I'll fly off!). Or press and hold to pick me up and move me wherever you want.
-          </td>
-        </tr>
-      </table>
+    <td valign="middle">
+      <strong>I behave on video calls</strong><br>
+      When your camera turns on, I strike a neat pose on a ledge and try not to flutter across everyone's screen. I'm a polite budgie, after all!
     </td>
   </tr>
   <tr>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-tired.png" alt="Tired Coco refusing to play" width="84">
-          </td>
-          <td valign="middle">
-            <strong>Naps, deep sleep &amp; attitude</strong><br>
-            Step away from your Mac and I'll take a nap; run me out of energy and I'll fall fast asleep. Offer me food when I'm full or games when I'm sleepy, and I'll politely let you know!
-          </td>
-        </tr>
-      </table>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-berry.png" alt="Coco catching a berry mid-air" width="86">
     </td>
-    <td width="50%" valign="top">
-      <table>
-        <tr>
-          <td width="98" align="center" valign="middle">
-            <img src="docs/readme/sprite-hats.png" alt="Coco wearing a crown" width="82">
-          </td>
-          <td valign="middle">
-            <strong>Birthdays &amp; party mode</strong><br>
-            Set my birthday in <code>Settings…</code>: on the big day I slip into my party hat, shower confetti when you click me, and deliver a special birthday letter.
-          </td>
-        </tr>
-      </table>
+    <td valign="middle">
+      <strong>I catch berries mid-air</strong><br>
+      Pick <code>Toss Berry</code> from the menu and toss me up to three berries! I'll swoop in to catch them on the fly, and if one hits the floor, don't worry — I'll hop down and scoop it up.
+    </td>
+  </tr>
+  <tr>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-hoop.png" alt="Coco flying through a golden hoop" width="94">
+    </td>
+    <td valign="middle">
+      <strong>I fly through hoops</strong><br>
+      Pick <code>Play</code> from the menu and hold the golden hoop steady wherever you like: I'll take a run-up and swoop right through it!
+    </td>
+  </tr>
+  <tr>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-focus.png" alt="Coco resting quietly in Focus mode" width="76">
+    </td>
+    <td valign="middle">
+      <strong>I keep you company while you work</strong><br>
+      Start <code>Focus</code> from the menu and kick off the timer! I'll perch quietly in a corner without distracting you, and when the countdown finishes, we celebrate together.
+    </td>
+  </tr>
+  <tr>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-pet.png" alt="Coco enjoying a pet" width="84">
+    </td>
+    <td valign="middle">
+      <strong>Pets &amp; lifts</strong><br>
+      Click me for a quick pet (just don't overdo it or I'll fly off!). Or press and hold to pick me up and move me wherever you want.
+    </td>
+  </tr>
+  <tr>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-tired.png" alt="Tired Coco refusing to play" width="84">
+    </td>
+    <td valign="middle">
+      <strong>Naps, deep sleep &amp; attitude</strong><br>
+      Step away from your Mac and I'll take a nap; run me out of energy and I'll fall fast asleep. Offer me food when I'm full or games when I'm sleepy, and I'll politely let you know!
+    </td>
+  </tr>
+  <tr>
+    <td width="120" align="center" valign="middle">
+      <img src="docs/readme/sprite-hats.png" alt="Coco wearing a crown" width="82">
+    </td>
+    <td valign="middle">
+      <strong>Birthdays &amp; party mode</strong><br>
+      Set my birthday in <code>Settings…</code>: on the big day I slip into my party hat, shower confetti when you click me, and deliver a special birthday letter.
     </td>
   </tr>
 </table>
