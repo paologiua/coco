@@ -483,6 +483,10 @@ final class BehaviourDriver {
         let headbob: [Sprite]
         /// Mid-air berry snap and happy chew frames (optional with aerial flare fallback).
         let airCatch: [Sprite]
+        /// Expressive refusal poses: yawning & slumping when too tired to play, and turning
+        /// her head away with a puffed belly & hiccup when already full.
+        let tired: [Sprite]
+        let full: [Sprite]
         /// Legacy baked party-hat frames, kept as fallback when dynamic `hats` wardrobe is absent.
         let hatted: [String: Sprite]
         /// Dynamic hat wardrobe (`hat-anchors.json` + hat PNGs) composited over any pose.
@@ -508,6 +512,8 @@ final class BehaviourDriver {
              fluff: [Sprite] = [],
              headbob: [Sprite] = [],
              airCatch: [Sprite] = [],
+             tired: [Sprite] = [],
+             full: [Sprite] = [],
              hatted: [String: Sprite] = [:],
              hats: HatWardrobe? = nil) {
             self.idle = idle
@@ -530,6 +536,8 @@ final class BehaviourDriver {
             self.fluff = fluff
             self.headbob = headbob
             self.airCatch = airCatch
+            self.tired = tired
+            self.full = full
             self.hatted = hatted
             self.hats = hats
         }
@@ -2861,10 +2869,26 @@ final class BehaviourDriver {
                              perch: savedPerch)
     }
 
-    /// Refusing is something Coco DOES: she turns her back for a moment.
-    func refuse() {
-        let previousFacing = facingRight
+    /// Refusing is something Coco DOES: she yawns and slumps when too tired to play,
+    /// turns her head away with a puffed belly and hiccup when already full, or turns
+    /// her back briefly as a fallback when no specific refusal clip is available.
+    func refuse(_ reason: ActionOutcome.Refusal? = nil) {
         let perch = currentActivePerch()
+        if reason == .tooTired, !sprites.tired.isEmpty {
+            let t = sprites.tired
+            let frames = t.count >= 6 ? [t[0], t[1], t[1], t[2], t[3], t[4], t[4], t[5]] : t
+            transitionToReacting(clip: Clip(frames: frames, fps: 4.0, loops: false),
+                                 perch: perch)
+            return
+        }
+        if reason == .notHungry, !sprites.full.isEmpty {
+            let f = sprites.full
+            let frames = f.count >= 6 ? [f[0], f[1], f[2], f[3], f[3], f[4], f[4], f[5]] : f
+            transitionToReacting(clip: Clip(frames: frames, fps: 4.2, loops: false),
+                                 perch: perch)
+            return
+        }
+        let previousFacing = facingRight
         facingRight.toggle()
         transitionToReacting(clip: Clip(frames: [sim.mood == .sad ? sprites.sad : sprites.idle],
                                         fps: 1 / 1.1, loops: false),

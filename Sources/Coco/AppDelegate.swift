@@ -369,6 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fluff = sequence("fluff", 4) ?? []
         let headbob = sequence("headbob", 4) ?? []
         let airCatch = sequence("air_catch", 4) ?? []
+        let tired = sequence("tired", 6) ?? []
+        let full = sequence("full", 6) ?? []
 
         // Dynamic hat wardrobe (`Assets/Hats/hat-anchors.json` + hat PNGs). Only fall back
         // to legacy baked `*_hat.png` twins if the dynamic wardrobe is absent.
@@ -378,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let allFrames: [Sprite] = [idle, sad]
                 + blink + petted + walk + fly + peck + struggle
                 + perchLand + perchPreen + perchNibble + perchTakeoff + fall + wary
-                + stretch + fluff + headbob + airCatch
+                + stretch + fluff + headbob + airCatch + tired + full
             for frame in allFrames {
                 if hatted[frame.name] == nil, let worn = load("\(frame.name)_hat") {
                     hatted[frame.name] = worn
@@ -392,7 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      perchNibble: perchNibble,
                      perchTakeoff: perchTakeoff, fall: fall, wary: wary,
                      stretch: stretch, fluff: fluff, headbob: headbob,
-                     airCatch: airCatch, hatted: hatted, hats: hats)
+                     airCatch: airCatch, tired: tired, full: full,
+                     hatted: hatted, hats: hats)
     }
 
     private var keepPosition: CGPoint?
@@ -751,11 +754,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interaction.finish()
         guard sim.canBeAsked else { return }
         if kind == .food, !sim.canFeed {
-            driver.refuse()
+            driver.refuse(.notHungry)
             return
         }
-        if kind == .hoop, sim.needs.energy < 15 { driver.refuse(); return }
-        if kind == .seedCatch, !sim.canPlaySeedCatch { driver.refuse(); return }
+        if kind == .hoop, sim.needs.energy < 15 { driver.refuse(.tooTired); return }
+        if kind == .seedCatch, !sim.canPlaySeedCatch { driver.refuse(.tooTired); return }
         interactionKind = kind
         pointerReachedScreen = false
         hoopGame = HoopGame()
@@ -970,8 +973,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             reacting()
             particles.stagger(kind, count: count, at: emissionPoint)
             showMood()
-        case .refused:
-            driver.refuse()
+        case .refused(let reason):
+            driver.refuse(reason)
         }
     }
 

@@ -89,9 +89,14 @@ final class Simulation {
         isBirthday(on: state.lastUpdate) ? .happy : Mood.derived(from: state.needs)
     }
     var sleep: SleepState { state.sleep }
+    /// Hunger threshold at or above which Coco is considered full and refuses more food.
+    /// Kept slightly below 100 so normal per-tick decay doesn't immediately drop her back
+    /// below the refusal threshold a fraction of a second after eating to 100.
+    static let fullAt = 98.0
+
     var isHungry: Bool { state.needs.hunger < Self.hungryBelow }
     var cravesAffection: Bool { state.needs.affection < Self.cravesAffectionBelow }
-    var canFeed: Bool { state.sleep == .awake && state.needs.hunger < 100 }
+    var canFeed: Bool { state.sleep == .awake && state.needs.hunger < Self.fullAt }
     var canPlaySeedCatch: Bool { state.sleep == .awake && state.needs.energy >= 15 }
     var isFocusing: Bool { focusUntil != nil }
     var focusDurationMinutes: Int { state.effectiveFocusDurationMinutes }
@@ -258,10 +263,9 @@ final class Simulation {
 
     func feed() -> ActionOutcome {
         if state.sleep != .awake { return .refused(.asleep) }
-        // Refused only when she is actually full. It used to stop at 85, which is
-        // nine of the ten blocks in the menu bar: the last notch could never be filled
-        // and she read as permanently a little hungry.
-        if state.needs.hunger >= 100 { return .refused(.notHungry) }
+        // Refused once she is full (`>= fullAt`). Exact 100 was unreachable in practice
+        // because per-tick decay dropped her to 99.999... milliseconds after eating.
+        if state.needs.hunger >= Self.fullAt { return .refused(.notHungry) }
         // One segment of the ten-block bar in the menu: a beakful, not a meal. Feeding
         // is meant to be something you do repeatedly rather than once a day.
         state.needs.hunger += 10

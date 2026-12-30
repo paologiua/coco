@@ -43,7 +43,8 @@ struct BehaviourTests {
                     withPerchLand: Bool = false,
                     withPerchNibble: Bool = false,
                     withBudgieAnims: Bool = false,
-                    withAirCatch: Bool = false) throws -> BehaviourDriver {
+                    withAirCatch: Bool = false,
+                    withRefusalAnims: Bool = false) throws -> BehaviourDriver {
         func many(_ stem: String, _ count: Int) throws -> [Sprite] {
             try (0..<count).map { try fixture("\(stem)_\($0)") }
         }
@@ -65,6 +66,8 @@ struct BehaviourTests {
                                            fluff: withBudgieAnims ? try many("fluff", 4) : [],
                                            headbob: withBudgieAnims ? try many("headbob", 4) : [],
                                            airCatch: withAirCatch ? try many("air_catch", 4) : [],
+                                           tired: withRefusalAnims ? try many("tired", 6) : [],
+                                           full: withRefusalAnims ? try many("full", 6) : [],
                                            hatted: [:])
         return BehaviourDriver(sim: sim, sprites: set,
                                canvasSize: CGSize(width: Double(Canvas.width),
@@ -3313,5 +3316,129 @@ struct BehaviourTests {
         run(driver, seconds: 60) { driver.behaviour == .perched }
         #expect(driver.behaviour == .perched)
         #expect(celebrations == 0)
+    }
+
+    // MARK: - Expressive Refusals (Too Tired & Full)
+
+    @Test func refuseTooTiredPlaysYawnAndSlumpThenReturnsToResting() throws {
+        var state = SavedState.fresh(now: now)
+        state.needs.energy = 10
+        let sim = Simulation(state: state)
+        let driver = try makeDriver(sim, withRefusalAnims: true)
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen)))
+        let initialFacing = driver.facingRight
+
+        driver.refuse(.tooTired)
+        #expect(driver.behaviour == .reacting)
+        #expect(driver.facingRight == initialFacing,
+                "tooTired refusal should not flip facing like the legacy turn-away")
+
+        var seen: Set<String> = [driver.frame.name]
+        var finished = false
+        var t = now
+        for _ in 0..<120 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .reacting {
+                seen.insert(driver.frame.name)
+            } else {
+                finished = true
+                break
+            }
+        }
+        #expect(finished, "tired refusal clip should finish cleanly within ~2 s")
+        for i in 0..<6 {
+            #expect(seen.contains("tired_\(i)"), "expected tired_\(i) to play, saw \(seen)")
+        }
+        #expect(driver.behaviour == .resting)
+        #expect(driver.facingRight == initialFacing)
+    }
+
+    @Test func refuseNotHungryPlaysHeadTurnAndHiccupThenReturnsToResting() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withRefusalAnims: true)
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen)))
+        let initialFacing = driver.facingRight
+
+        driver.refuse(.notHungry)
+        #expect(driver.behaviour == .reacting)
+        #expect(driver.facingRight == initialFacing,
+                "notHungry refusal turns her head inside the art instead of flipping the whole sprite")
+
+        var seen: Set<String> = [driver.frame.name]
+        var finished = false
+        var t = now
+        for _ in 0..<120 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour == .reacting {
+                seen.insert(driver.frame.name)
+            } else {
+                finished = true
+                break
+            }
+        }
+        #expect(finished, "full refusal clip should finish cleanly within ~2 s")
+        for i in 0..<6 {
+            #expect(seen.contains("full_\(i)"), "expected full_\(i) to play, saw \(seen)")
+        }
+        #expect(driver.behaviour == .resting)
+        #expect(driver.facingRight == initialFacing)
+    }
+
+    @Test func expressiveRefusalsWorkOnWindowPerchAndReturnToPerch() throws {
+        for (reason, prefix) in [(ActionOutcome.Refusal.tooTired, "tired_"),
+                                 (ActionOutcome.Refusal.notHungry, "full_")] {
+            let sim = Simulation(state: .fresh(now: now))
+            let driver = try makeDriver(sim, withPerchLand: true, withRefusalAnims: true)
+            driver.availablePerches = [ledge]
+            driver.beginDrag()
+            driver.dragged(to: CGPoint(x: 400, y: ledge.frame.maxY + 10))
+            driver.endDrag(screen: screen)
+            run(driver, seconds: 5) { driver.behaviour != .perched }
+            try #require(driver.behaviour == .perched)
+            let perchY = driver.position.y
+
+            driver.refuse(reason)
+            #expect(driver.behaviour == .reacting)
+            #expect(driver.needsLivePerchTracking,
+                    "perched refusal must keep live window tracking active")
+            #expect(driver.frame.name.hasPrefix(prefix))
+
+            var finished = false
+            var t = now
+            for _ in 0..<120 {
+                t = t.addingTimeInterval(0.05)
+                driver.tick(dt: 0.05, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+                if driver.behaviour != .reacting {
+                    finished = true
+                    break
+                }
+            }
+            #expect(finished)
+            #expect(driver.behaviour == .perched, "should resume perching on the window after \(reason)")
+            #expect(abs(driver.position.y - perchY) <= 1.5)
+        }
+    }
+
+    @Test func refuseFallsBackToTurnAwayWithoutReasonOrSprites() throws {
+        let sim = Simulation(state: .fresh(now: now))
+        let driver = try makeDriver(sim, withRefusalAnims: false)
+        driver.moveTo(CGPoint(x: 400, y: driver.floorY(in: screen)))
+        let initialFacing = driver.facingRight
+
+        driver.refuse(.tooTired)
+        #expect(driver.behaviour == .reacting)
+        #expect(driver.facingRight != initialFacing,
+                "without tired sprites, refuse(.tooTired) should fall back to turning away")
+
+        var t = now
+        for _ in 0..<40 {
+            t = t.addingTimeInterval(0.05)
+            driver.tick(dt: 0.05, now: t, cursor: CGPoint(x: -5000, y: -5000), screen: screen)
+            if driver.behaviour != .reacting { break }
+        }
+        #expect(driver.behaviour == .resting)
+        #expect(driver.facingRight == initialFacing)
     }
 }

@@ -182,6 +182,22 @@ struct SimulationTests {
         let s = sim()
         #expect(!s.canFeed)
         #expect(s.feed() == .refused(.notHungry))
+
+        // Still full shortly after eating to 100 despite continuous per-tick hunger decay.
+        s.advance(to: epoch.addingTimeInterval(60))
+        #expect(s.needs.hunger >= Simulation.fullAt && s.needs.hunger < 100)
+        #expect(!s.canFeed)
+        #expect(s.feed() == .refused(.notHungry))
+
+        // Exact threshold boundary: 98 refuses, just below 98 accepts.
+        let atBoundary = sim { $0.needs.hunger = Simulation.fullAt }
+        #expect(!atBoundary.canFeed)
+        #expect(atBoundary.feed() == .refused(.notHungry))
+
+        let justBelow = sim { $0.needs.hunger = Simulation.fullAt - 0.5 }
+        #expect(justBelow.canFeed)
+        #expect(justBelow.feed() == .done)
+        #expect(justBelow.needs.hunger == 100)
     }
 
     @Test func hungryBirdCanStartAndCompleteFeeding() {

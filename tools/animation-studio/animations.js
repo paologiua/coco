@@ -41,6 +41,16 @@ export const SPRITE_FAMILIES = [
   { id: "headbob", label: "Headbob", frames: ["headbob_0", "headbob_1", "headbob_2", "headbob_3"] },
   { id: "air_catch", label: "Air Catch", frames: ["air_catch_0", "air_catch_1", "air_catch_2", "air_catch_3"] },
   {
+    id: "tired",
+    label: "Refuse (Too Tired)",
+    frames: ["tired_0", "tired_1", "tired_2", "tired_3", "tired_4", "tired_5"],
+  },
+  {
+    id: "full",
+    label: "Refuse (Full)",
+    frames: ["full_0", "full_1", "full_2", "full_3", "full_4", "full_5"],
+  },
+  {
     id: "perch_land",
     label: "Perch Land",
     frames: ["perch_land_0", "perch_land_1", "perch_land_2", "perch_land_3"],
@@ -341,6 +351,30 @@ export const ANIMATIONS = [
     notes: "Cinguettio felice spontaneo (riusa petted_0..2 a 8 fps).",
     contexts: [
       { label: "A terra / finestra (idle → chirp → idle)", before: ["idle"], after: ["idle"] },
+    ],
+  },
+  {
+    id: "refuse_tired",
+    name: "Refuse — Too Tired (Yawn & Slump)",
+    category: "Reazioni & Micro",
+    fps: 4,
+    loops: false,
+    frames: ["tired_0", "tired_1", "tired_1", "tired_2", "tired_3", "tired_4", "tired_4", "tired_5"],
+    notes: "Rifiuto gioco con energia < 15: grande sbadiglio, poi si affloscia con ali cadenti e occhi chiusi (4 fps, 2.0 s).",
+    contexts: [
+      { label: "A terra / finestra (idle → tired → idle)", before: ["idle"], after: ["idle"] },
+    ],
+  },
+  {
+    id: "refuse_full",
+    name: "Refuse — Full (Head Turn & Hiccup)",
+    category: "Reazioni & Micro",
+    fps: 4.2,
+    loops: false,
+    frames: ["full_0", "full_1", "full_2", "full_3", "full_3", "full_4", "full_4", "full_5"],
+    notes: "Rifiuto cibo da sazia: pancia gonfia, gira la testa dall'altra parte e fa un piccolo singhiozzo (4.2 fps, ~1.9 s).",
+    contexts: [
+      { label: "A terra / finestra (idle → full → idle)", before: ["idle"], after: ["idle"] },
     ],
   },
 

@@ -110,15 +110,19 @@ struct HatTests {
 
     // MARK: - Real Anchors & Runtime Compositing
 
-    @Test func bundledHatAnchorsDecodeAll77FramesAndCompositeUpright() throws {
+    @Test func bundledHatAnchorsDecodeAll89FramesAndCompositeUpright() throws {
         let root = repoRoot()
         let anchorsURL = root.appendingPathComponent("Assets/Hats/hat-anchors.json")
         let data = try Data(contentsOf: anchorsURL)
         let decoded = try JSONDecoder().decode(HatAnchorsFile.self, from: data)
-        #expect(decoded.frames.count == 77)
+        #expect(decoded.frames.count == 89)
         #expect(decoded.frames["idle"] != nil)
         #expect(decoded.frames["peck_3"] != nil)
         #expect(decoded.frames["fall_7"] != nil)
+        for i in 0..<6 {
+            #expect(decoded.frames["tired_\(i)"] != nil, "missing hat anchor for tired_\(i)")
+            #expect(decoded.frames["full_\(i)"] != nil, "missing hat anchor for full_\(i)")
+        }
 
         let idleURL = root.appendingPathComponent("Assets/Sprites/idle.png")
         let partyURL = root.appendingPathComponent("Assets/Hats/party.png")
@@ -184,6 +188,20 @@ struct HatTests {
             #expect(hatted.name == "idle_hat_\(kind.rawValue)")
             #expect(hatted.drawnBounds.minY < baseSprite.drawnBounds.minY - 6,
                     "\(kind.rawValue) should extend above Coco's unhatted crown")
+        }
+
+        // Verify all new refusal sprites exist on disk and composite a hat cleanly above the crown.
+        for stem in ["tired", "full"] {
+            for i in 0..<6 {
+                let name = "\(stem)_\(i)"
+                let url = root.appendingPathComponent("Assets/Sprites/\(name).png")
+                let img = try #require(NSImage(contentsOf: url), "missing PNG asset for \(name)")
+                let sprite = try #require(Sprite(name: name, source: img))
+                let hatted = wardrobe.sprite(for: sprite, wearing: .party)
+                #expect(hatted.name == "\(name)_hat_party")
+                #expect(hatted.drawnBounds.minY < sprite.drawnBounds.minY - 10,
+                        "party hat should sit upright above crown on \(name)")
+            }
         }
     }
 }
